@@ -129,15 +129,22 @@ class _KartuBuktiLapanganState extends State<KartuBuktiLapangan> {
             const Row(children: [
               Icon(Icons.verified_outlined, size: 18, color: Warna.utama),
               SizedBox(width: 6),
-              Text(
-                'Bukti Fisik Lapangan (Opsional)',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              Expanded(
+                child: Text(
+                  'Bukti Fisik Lapangan (Opsional)',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
               ),
             ]),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Row(children: [
               Expanded(
                 child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    visualDensity: VisualDensity.compact,
+                  ),
                   onPressed: _ambilFoto ? null : _tangkapFoto,
                   icon: _ambilFoto
                       ? const SizedBox(
@@ -148,17 +155,24 @@ class _KartuBuktiLapanganState extends State<KartuBuktiLapangan> {
                           foto != null
                               ? Icons.check_circle_rounded
                               : Icons.camera_alt_rounded,
-                          size: 18,
+                          size: 16,
                         ),
-                  label: Text(
-                    foto != null ? 'Foto ($ukuranKb KB)' : 'Foto Bukti',
-                    overflow: TextOverflow.ellipsis,
+                  label: Flexible(
+                    child: Text(
+                      foto != null ? 'Foto ($ukuranKb KB)' : 'Foto Bukti',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    visualDensity: VisualDensity.compact,
+                  ),
                   onPressed: _ambilGps ? null : _tangkapGps,
                   icon: _ambilGps
                       ? const SizedBox(
@@ -169,11 +183,14 @@ class _KartuBuktiLapanganState extends State<KartuBuktiLapangan> {
                           gps != null
                               ? Icons.my_location_rounded
                               : Icons.location_on_outlined,
-                          size: 18,
+                          size: 16,
                         ),
-                  label: Text(
-                    gps != null ? 'GPS Terkunci' : 'Tag GPS',
-                    overflow: TextOverflow.ellipsis,
+                  label: Flexible(
+                    child: Text(
+                      gps != null ? 'GPS Terkunci' : 'Tag GPS',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
                 ),
               ),

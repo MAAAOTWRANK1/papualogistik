@@ -78,7 +78,7 @@ Future<Uint8List> buatLaporanRekapPdf({
               ),
               pw.SizedBox(height: 2),
               pw.Text(
-                'Sistem Distribusi Hasil Bumi & Kebutuhan Pokok — Wilayah Pegunungan Tengah Papua',
+                'Sistem Distribusi Hasil Bumi & Kebutuhan Pokok - Wilayah Pegunungan Tengah Papua',
                 style: const pw.TextStyle(color: PdfColors.white, fontSize: 9.5),
               ),
             ],
