@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -399,5 +400,126 @@ void main() {
     ));
     expect(await hub.teruskan(), greaterThanOrEqualTo(1));
     expect(cloud.state.transaksi.containsKey(t2.id), isTrue);
+  });
+
+  test('Fase 4: Rate limiter 429 pada /auth/masuk, versi protokol 426, & /status',
+      () async {
+    var waktu = DateTime(2026, 6, 1, 10, 0);
+    final limiter = AuthRateLimiter(
+      maksGagal: 5,
+      durasiBlokir: const Duration(minutes: 15),
+      clock: () => waktu,
+    );
+    final logDir = Directory.systemTemp.createTempSync('plg_log_test_');
+    addTearDown(() => logDir.deleteSync(recursive: true));
+    final logger = StructuredFileLogger(logDir, clock: () => waktu);
+
+    final c4 = CloudService(buatDataContoh(waktu, denganRiwayat: false),
+        clock: () => waktu);
+    final srv4 = await io.serve(
+      ruteCloud(c4, kunci: 'rahasia', rateLimiter: limiter, logger: logger),
+      'localhost',
+      0,
+    );
+    addTearDown(() => srv4.close(force: true));
+
+    // 1. /status mengembalikan serverVersion & minAppVersion
+    final stRes = await http.get(Uri.parse('http://localhost:${srv4.port}/status'));
+    expect(stRes.statusCode, 200);
+    final stJson = jsonDecode(stRes.body) as Map<String, Object?>;
+    expect(stJson['serverVersion'], versiServerDefault);
+    expect(stJson['minAppVersion'], minVersiAplikasiDefault);
+
+    // 2. X-App-Version terlalu lama ditolak 426 Upgrade Required
+    final oldVer = await http.get(
+      Uri.parse('http://localhost:${srv4.port}/master'),
+      headers: {
+        'x-api-key': 'rahasia',
+        'x-app-version': '0.1.0',
+      },
+    );
+    expect(oldVer.statusCode, 426);
+
+    // 3. 5 kali PIN salah -> percobaan ke-6 diblokir HTTP 429
+    Future<http.Response> cobaMasuk(String pemilik, String pin) => http.post(
+          Uri.parse('http://localhost:${srv4.port}/auth/masuk'),
+          headers: {
+            'content-type': 'application/json',
+            'x-api-key': 'rahasia',
+            'x-app-version': versiAplikasiDefault,
+            'x-forwarded-for': '192.168.43.55',
+          },
+          body: jsonEncode({
+            'peran': 'agen',
+            'pemilikId': pemilik,
+            'perangkatId': 'HP-$pemilik',
+            'pin': pin,
+          }),
+        );
+
+    for (var i = 0; i < 5; i++) {
+      final r = await cobaMasuk('AG01', '9999');
+      expect(r.statusCode, 401);
+    }
+    final blocked = await cobaMasuk('AG01', pinDemoDefault);
+    expect(blocked.statusCode, 429);
+    expect(blocked.headers['retry-after'], isNotNull);
+    final blockedBody = jsonDecode(blocked.body) as Map<String, Object?>;
+    expect('${blockedBody['galat']}', contains('menit'));
+
+    // Pemilik lain (AG02) di IP sama tidak ikut terblokir
+    final ag02Ok = await cobaMasuk('AG02', pinDemoDefault);
+    expect(ag02Ok.statusCode, 200);
+
+    // Setelah 15 menit, blokir AG01 otomatis berakhir
+    waktu = waktu.add(const Duration(minutes: 15, seconds: 1));
+    final ag01Ok = await cobaMasuk('AG01', pinDemoDefault);
+    expect(ag01Ok.statusCode, 200);
+
+    // 4. Structured file logger mencatat request & tidak membocorkan PIN/token
+    final logFile = logger.berkasHariIni(waktu);
+    expect(logFile.existsSync(), isTrue);
+    final logIsi = logFile.readAsStringSync();
+    expect(logIsi, contains('/auth/masuk'));
+    expect(logIsi, isNot(contains('9999')));
+    expect(logIsi, isNot(contains(pinDemoDefault)));
+
+    // Uji redaksi data sensitif secara langsung
+    final redacted = redaksiDataSensitif({
+      'pin': '123456',
+      'pinBaru': '654321',
+      'token': 'abcdef',
+      'authorization': 'Bearer secret',
+      'aman': 'ok',
+    });
+    expect(redacted['pin'], '[REDACTED]');
+    expect(redacted['pinBaru'], '[REDACTED]');
+    expect(redacted['token'], '[REDACTED]');
+    expect(redacted['authorization'], '[REDACTED]');
+    expect(redacted['aman'], 'ok');
+  });
+
+  test('Fase 4: Auto-Backup harian ber-checksum SHA-256 & pembersihan retensi 14 hari',
+      () async {
+    final dir = Directory.systemTemp.createTempSync('plg_autobak_test_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+
+    final sekarang = DateTime.now();
+    // Buat file backup lama (20 hari lalu) yang harus otomatis dihapus
+    final lama = File('${dir.path}${Platform.pathSeparator}backup-20200101-000000.json')
+      ..writeAsStringSync('{}');
+    lama.setLastModifiedSync(sekarang.subtract(const Duration(days: 20)));
+
+    final mgr = AutoBackupManager(cloud, dir, retensiHari: 14, clock: () => sekarang);
+    final baru = await mgr.jalankanBackupSekarang();
+
+    expect(baru.existsSync(), isTrue);
+    expect(lama.existsSync(), isFalse);
+
+    final snap = BackupSnapshot.fromJson(
+      (jsonDecode(baru.readAsStringSync()) as Map).cast<String, Object?>(),
+    );
+    expect(snap.checksumValid, isTrue);
+    expect(snap.dibuatOleh, 'AutoBackup');
   });
 }

@@ -87,8 +87,18 @@ class AppState extends ChangeNotifier {
   /// Token sesi terverifikasi PIN dari server lokal/cloud (dikirim lewat Bearer).
   String? tokenSesi;
 
-  /// Hash PBKDF2 PIN lokal untuk verifikasi ganti peran secara offline.
+  /// Hash PBKDF2 PIN lokal untuk verifikasi ganti peran dan Auto-Lock offline.
   String? _pinHashLokal;
+
+  /// Batas waktu latar belakang sebelum aplikasi mengunci layar otomatis dengan PIN.
+  static const durasiAutoLock = Duration(minutes: 15);
+
+  /// Status layar terkunci oleh Auto-Lock PIN (memerlukan verifikasi PIN lokal).
+  bool terkunci = false;
+  DateTime? _waktuLatarBelakang;
+
+  /// Ringkasan error tak terduga terakhir yang disimpan secara lokal untuk diagnosis.
+  String? galatFatalTerakhir;
 
   /// Demo: ada sinyal di kampung atau tidak.
   bool sinyal = true;
@@ -241,6 +251,10 @@ class AppState extends ChangeNotifier {
       final rawAuth = await store.bacaMap('auth_server');
       if (rawAuth != null) {
         statusAuthServer = StatusAuth.fromJson(rawAuth);
+      }
+      final rawGalat = await store.baca('galat_fatal_terakhir');
+      if (rawGalat is String && rawGalat.isNotEmpty) {
+        galatFatalTerakhir = rawGalat;
       }
     } catch (_) {
       peran = null;
@@ -474,9 +488,65 @@ class AppState extends ChangeNotifier {
     pemilikId = null;
     tokenSesi = null;
     _pinHashLokal = null;
+    terkunci = false;
+    _waktuLatarBelakang = null;
     _httpApi?.aturSesi(token: null, idPerangkat: null);
     await _simpanPengaturan();
     notifyListeners();
+  }
+
+  /// Mencatat waktu saat aplikasi masuk ke latar belakang (background).
+  void catatMasukLatarBelakang([DateTime? sekarang]) {
+    if (!siap || !punyaPinLokal) return;
+    _waktuLatarBelakang ??= sekarang ?? DateTime.now();
+  }
+
+  /// Memeriksa apakah durasi background melebihi [durasiAutoLock] (15 menit).
+  /// Jika ya, mengunci layar secara otomatis menggunakan PIN lokal (offline).
+  void periksaAutoLock([DateTime? sekarang]) {
+    final awal = _waktuLatarBelakang;
+    if (awal == null) return;
+    _waktuLatarBelakang = null;
+    if (!siap || !punyaPinLokal) return;
+    final selisih = (sekarang ?? DateTime.now()).difference(awal);
+    if (selisih >= durasiAutoLock) {
+      terkunci = true;
+      notifyListeners();
+    }
+  }
+
+  /// Membuka kunci Auto-Lock secara offline menggunakan hash PBKDF2 PIN lokal.
+  bool bukaKunciDenganPin(String pin) {
+    if (!terkunci) return true;
+    final hash = _pinHashLokal;
+    if (hash == null || hash.isEmpty) {
+      terkunci = false;
+      notifyListeners();
+      return true;
+    }
+    if (!verifikasiPin(pin.trim(), hash)) return false;
+    terkunci = false;
+    _waktuLatarBelakang = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Menyimpan ringkasan error tak terduga terakhir di Sembast lokal untuk diagnosis lapangan.
+  Future<void> simpanGalatFatal(String ringkasan) async {
+    final bersih = ringkasan.replaceAll(
+      RegExp(
+        r'(pin|pinBaru|token|authorization)\s*[:=]\s*\S+',
+        caseSensitive: false,
+      ),
+      '[REDACTED]',
+    );
+    final pendek =
+        bersih.length > 1000 ? '${bersih.substring(0, 1000)}...' : bersih;
+    final isi = '[${DateTime.now().toIso8601String()}] $pendek';
+    galatFatalTerakhir = isi;
+    try {
+      await store.tulis('galat_fatal_terakhir', isi);
+    } catch (_) {}
   }
 
   // ------------------------------------------------------------ data perangkat

@@ -18,6 +18,44 @@ const _panjangKunci = 32;
 /// PIN contoh khusus untuk Mode Demo (TIDAK pernah dipakai di produksi).
 const pinDemoDefault = '1234';
 
+/// Versi protokol / aplikasi & versi server saat ini (SemVer).
+const versiServerDefault = '0.4.0';
+const versiAplikasiDefault = '0.4.0';
+const minVersiAplikasiDefault = '0.2.0';
+
+/// Masa berlaku sesi perangkat (TTL).
+/// Perangkat lapangan (Agen/Toko) diberi 30 hari agar tahan offline panjang;
+/// Admin Kantor diberi 7 hari demi keamanan operasional.
+const ttlSesiLapangan = Duration(days: 30);
+const ttlSesiKantor = Duration(days: 7);
+
+Duration ttlSesiUntukPeran(Peran peran) =>
+    peran == Peran.kantor ? ttlSesiKantor : ttlSesiLapangan;
+
+/// Membandingkan dua string versi SemVer (`major.minor.patch`, mengabaikan `+build`/`-pre`).
+/// Mengembalikan `< 0` jika [a] < [b], `0` jika sama, `> 0` jika [a] > [b].
+int bandingkanSemver(String a, String b) {
+  List<int> parse(String v) {
+    final inti = v.trim().split(RegExp(r'[+-]')).first;
+    final parts = inti.split('.');
+    return [
+      for (var i = 0; i < 3; i++)
+        i < parts.length ? (int.tryParse(parts[i]) ?? 0) : 0,
+    ];
+  }
+
+  final pa = parse(a);
+  final pb = parse(b);
+  for (var i = 0; i < 3; i++) {
+    if (pa[i] != pb[i]) return pa[i].compareTo(pb[i]);
+  }
+  return 0;
+}
+
+/// Mengembalikan `true` jika [appVersion] memenuhi batas minimal [minVersion].
+bool versiKompatibel(String appVersion, String minVersion) =>
+    bandingkanSemver(appVersion, minVersion) >= 0;
+
 final _polaPin = RegExp(r'^\d{4,8}$');
 
 /// Memvalidasi format PIN perangkat (4 sampai 8 digit angka).
@@ -169,14 +207,29 @@ class SesiPerangkat {
   final String pemilikId;
   final String perangkatId;
   final DateTime dibuat;
+  final DateTime kedaluwarsa;
 
-  const SesiPerangkat({
+  SesiPerangkat({
     required this.token,
     required this.peran,
     required this.pemilikId,
     required this.perangkatId,
     required this.dibuat,
-  });
+    DateTime? kedaluwarsa,
+  }) : kedaluwarsa = kedaluwarsa ?? dibuat.add(ttlSesiUntukPeran(peran));
+
+  /// Benar jika sesi sudah melewati batas masa berlaku (`kedaluwarsa`).
+  bool sudahKedaluwarsa(DateTime sekarang) => !sekarang.isBefore(kedaluwarsa);
+
+  /// Memperpanjang masa berlaku sesi mulai dari [sekarang].
+  SesiPerangkat perpanjang(DateTime sekarang) => SesiPerangkat(
+        token: token,
+        peran: peran,
+        pemilikId: pemilikId,
+        perangkatId: perangkatId,
+        dibuat: dibuat,
+        kedaluwarsa: sekarang.add(ttlSesiUntukPeran(peran)),
+      );
 
   Map<String, Object?> toJson() => {
         'token': token,
@@ -184,6 +237,7 @@ class SesiPerangkat {
         'pemilikId': pemilikId,
         'perangkatId': perangkatId,
         'dibuat': dibuat.toIso8601String(),
+        'kedaluwarsa': kedaluwarsa.toIso8601String(),
       };
 
   factory SesiPerangkat.fromJson(Map<String, Object?> j) {
@@ -204,12 +258,19 @@ class SesiPerangkat {
       (p) => p.name == peranStr,
       orElse: () => throw FormatException('Peran "$peranStr" tidak dikenal'),
     );
+    final dibuat = DateTime.parse(dibuatStr);
+    final kedaluwarsaRaw = j['kedaluwarsa'];
+    // Migrasi otomatis data sesi Fase 1-3 yang belum memiliki field `kedaluwarsa`.
+    final kedaluwarsa = kedaluwarsaRaw is String && kedaluwarsaRaw.isNotEmpty
+        ? DateTime.parse(kedaluwarsaRaw)
+        : dibuat.add(ttlSesiUntukPeran(peran));
     return SesiPerangkat(
       token: token,
       peran: peran,
       pemilikId: pemilikId,
       perangkatId: perangkatId,
-      dibuat: DateTime.parse(dibuatStr),
+      dibuat: dibuat,
+      kedaluwarsa: kedaluwarsa,
     );
   }
 }

@@ -4,6 +4,7 @@ library;
 export 'src/models.dart';
 export 'src/tarif.dart';
 export 'src/auth.dart';
+export 'src/mutex.dart';
 export 'src/api.dart';
 export 'src/cloud_service.dart';
 export 'src/hub_service.dart';

@@ -387,4 +387,82 @@ void main() {
     expect(bytes.sublist(bytes.length - 4), [0x1D, 0x56, 0x42, 0x00]);
     expect(bytes.length, greaterThan(120));
   });
+
+  test('Fase 4: TTL sesi (30 hari lapangan, 7 hari kantor), migrasi, & perpanjangan',
+      () async {
+    var waktu = DateTime(2026, 6, 1, 8, 0);
+    final st = buatDataContoh(waktu, denganRiwayat: false);
+    final c = CloudService(st, clock: () => waktu);
+
+    final sAgen = await c.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP-AG01',
+      pin: pinDemoDefault,
+    );
+    final sKantor = await c.masuk(
+      peran: Peran.kantor,
+      pemilikId: 'KANTOR',
+      perangkatId: 'HP-KANTOR',
+      pin: pinDemoDefault,
+    );
+    expect(sAgen.kedaluwarsa.difference(sAgen.dibuat), ttlSesiLapangan);
+    expect(sKantor.kedaluwarsa.difference(sKantor.dibuat), ttlSesiKantor);
+
+    // Migrasi otomatis JSON Fase 1-3 tanpa field `kedaluwarsa`.
+    final jsonLama = Map<String, Object?>.of(sAgen.toJson())
+      ..remove('kedaluwarsa');
+    final migrasi = SesiPerangkat.fromJson(jsonLama);
+    expect(migrasi.kedaluwarsa, sAgen.dibuat.add(ttlSesiLapangan));
+
+    // Hari ke-8: sesi Kantor kedaluwarsa, sesi Agen masih aktif.
+    waktu = waktu.add(const Duration(days: 8));
+    expect(c.validasiSesi(sKantor.token, 'HP-KANTOR'), isNull);
+    expect(c.validasiSesi(sAgen.token, 'HP-AG01'), isNotNull);
+
+    // Perpanjang sesi Agen di hari ke-20 -> berlaku hingga hari ke-50.
+    waktu = waktu.add(const Duration(days: 12));
+    final baru = await c.perpanjangSesi(sAgen.token);
+    expect(baru, isNotNull);
+    expect(baru!.kedaluwarsa, waktu.add(ttlSesiLapangan));
+
+    // Hari ke-35 (lewat 30 hari awal, masih < 50 hari) -> tetap valid karena diperpanjang.
+    waktu = waktu.add(const Duration(days: 15));
+    expect(c.validasiSesi(sAgen.token, 'HP-AG01'), isNotNull);
+
+    // Hari ke-51 -> kedaluwarsa & otomatis dibersihkan.
+    waktu = waktu.add(const Duration(days: 16));
+    expect(c.validasiSesi(sAgen.token, 'HP-AG01'), isNull);
+    expect(c.state.sesi.containsKey(sAgen.token), isFalse);
+  });
+
+  test('Fase 4: AsyncMutex mengeksekusi penulisan serentak secara serial (FIFO)',
+      () async {
+    final mutex = AsyncMutex();
+    final urutan = <int>[];
+    var aktif = 0;
+    var maksAktif = 0;
+
+    await Future.wait([
+      for (var i = 0; i < 6; i++)
+        mutex.jalankan(() async {
+          aktif++;
+          if (aktif > maksAktif) maksAktif = aktif;
+          await Future<void>.delayed(Duration(milliseconds: (6 - i) * 5));
+          urutan.add(i);
+          aktif--;
+        }),
+    ]);
+
+    expect(maksAktif, 1);
+    expect(urutan, [0, 1, 2, 3, 4, 5]);
+    expect(mutex.terkunci, isFalse);
+  });
+
+  test('Fase 4: kompatibilitas versi SemVer protokol', () {
+    expect(versiKompatibel('0.4.0', '0.2.0'), isTrue);
+    expect(versiKompatibel('0.2.0+2', '0.2.0'), isTrue);
+    expect(versiKompatibel('0.1.9', '0.2.0'), isFalse);
+    expect(versiKompatibel('1.0.0-beta.1', '0.4.0'), isTrue);
+  });
 }

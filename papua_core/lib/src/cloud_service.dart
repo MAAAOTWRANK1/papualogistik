@@ -3,6 +3,7 @@ import 'auth.dart';
 import 'ekspor.dart';
 import 'format.dart';
 import 'models.dart';
+import 'mutex.dart';
 import 'tarif.dart';
 
 /// Semua data resmi di cloud. Bisa disimpan sebagai JSON.
@@ -134,6 +135,9 @@ class CloudService implements CloudApi {
   /// Dipanggil setelah setiap perubahan data.
   final void Function()? onChanged;
 
+  /// Antrean kunci penulisan asinkron agar sinkronisasi serentak aman dari race condition.
+  final AsyncMutex writeLock = AsyncMutex();
+
   /// Jumlah catatan yang masih tertahan di hub (diisi oleh hub demo).
   int Function()? antreanHub;
 
@@ -187,32 +191,33 @@ class CloudService implements CloudApi {
   Future<SesiPerangkat> klaimKantor({
     required String perangkatId,
     required String pin,
-  }) async {
-    if (_kantorSudahPunyaPin) {
-      throw const ApiException(
-        'PIN Admin Kantor sudah terdaftar. Gunakan PIN yang ada untuk masuk.',
-        statusCode: 409,
-      );
-    }
-    final devId = perangkatId.trim();
-    if (devId.isEmpty) {
-      throw const ApiException('ID perangkat wajib diisi');
-    }
-    validasiFormatPin(pin);
-    state.pinHash[kunciPinPeran(Peran.kantor, 'KANTOR')] = hashPin(pin);
-    final sesi = SesiPerangkat(
-      token: buatTokenSesi(),
-      peran: Peran.kantor,
-      pemilikId: 'KANTOR',
-      perangkatId: devId,
-      dibuat: clock(),
-    );
-    state.sesi[sesi.token] = sesi;
-    _log('KANTOR', 'KLAIM KANTOR', 'PIN Admin Kantor pertama berhasil dibuat',
-        devId);
-    _changed();
-    return sesi;
-  }
+  }) =>
+      writeLock.jalankan(() async {
+        if (_kantorSudahPunyaPin) {
+          throw const ApiException(
+            'PIN Admin Kantor sudah terdaftar. Gunakan PIN yang ada untuk masuk.',
+            statusCode: 409,
+          );
+        }
+        final devId = perangkatId.trim();
+        if (devId.isEmpty) {
+          throw const ApiException('ID perangkat wajib diisi');
+        }
+        validasiFormatPin(pin);
+        state.pinHash[kunciPinPeran(Peran.kantor, 'KANTOR')] = hashPin(pin);
+        final sesi = SesiPerangkat(
+          token: buatTokenSesi(),
+          peran: Peran.kantor,
+          pemilikId: 'KANTOR',
+          perangkatId: devId,
+          dibuat: clock(),
+        );
+        state.sesi[sesi.token] = sesi;
+        _log('KANTOR', 'KLAIM KANTOR', 'PIN Admin Kantor pertama berhasil dibuat',
+            devId);
+        _changed();
+        return sesi;
+      });
 
   @override
   Future<SesiPerangkat> masuk({
@@ -220,69 +225,76 @@ class CloudService implements CloudApi {
     required String pemilikId,
     required String perangkatId,
     required String pin,
-  }) async {
-    final devId = perangkatId.trim();
-    if (devId.isEmpty) {
-      throw const ApiException('ID perangkat wajib diisi');
-    }
-    validasiFormatPin(pin);
-    final idPemilik = peran == Peran.kantor ? 'KANTOR' : pemilikId.trim();
-    if (peran == Peran.agen) {
-      final agen = state.agen.where((a) => a.id == idPemilik).firstOrNull;
-      if (agen == null) {
-        throw ApiException('Agen $idPemilik tidak terdaftar', statusCode: 404);
-      }
-      if (!agen.aktif) {
-        throw ApiException(
-          'Akun agen $idPemilik sedang dinonaktifkan oleh Admin Kantor',
-          statusCode: 403,
+  }) =>
+      writeLock.jalankan(() async {
+        final devId = perangkatId.trim();
+        if (devId.isEmpty) {
+          throw const ApiException('ID perangkat wajib diisi');
+        }
+        validasiFormatPin(pin);
+        final idPemilik = peran == Peran.kantor ? 'KANTOR' : pemilikId.trim();
+        if (peran == Peran.agen) {
+          final agen = state.agen.where((a) => a.id == idPemilik).firstOrNull;
+          if (agen == null) {
+            throw ApiException('Agen $idPemilik tidak terdaftar',
+                statusCode: 404);
+          }
+          if (!agen.aktif) {
+            throw ApiException(
+              'Akun agen $idPemilik sedang dinonaktifkan oleh Admin Kantor',
+              statusCode: 403,
+            );
+          }
+        }
+        if (peran == Peran.toko) {
+          final toko = state.toko.where((t) => t.id == idPemilik).firstOrNull;
+          if (toko == null) {
+            throw ApiException('Toko $idPemilik tidak terdaftar',
+                statusCode: 404);
+          }
+          if (!toko.aktif) {
+            throw ApiException(
+              'Akun toko $idPemilik sedang dinonaktifkan oleh Admin Kantor',
+              statusCode: 403,
+            );
+          }
+        }
+        final kunci = kunciPinPeran(peran, idPemilik);
+        final tersimpan = state.pinHash[kunci] ??
+            (peran == Peran.kantor ? _pinKantorEnvHash : null);
+        if (tersimpan == null) {
+          throw ApiException(
+            peran == Peran.kantor
+                ? 'PIN Admin Kantor belum dibuat. Lakukan pengaturan awal Kantor.'
+                : 'PIN untuk ${peran.name} $idPemilik belum diatur oleh Admin Kantor.',
+            statusCode: 403,
+          );
+        }
+        if (!verifikasiPin(pin, tersimpan)) {
+          _log(idPemilik, 'LOGIN GAGAL', 'Percobaan PIN salah (${peran.name})',
+              devId);
+          _changed();
+          throw const ApiException(
+              'PIN salah. Periksa kembali PIN perangkat Anda.',
+              statusCode: 401);
+        }
+        // Bersihkan sesi yang sudah kedaluwarsa.
+        final sekarang = clock();
+        state.sesi.removeWhere((_, s) => s.sudahKedaluwarsa(sekarang));
+        final sesi = SesiPerangkat(
+          token: buatTokenSesi(),
+          peran: peran,
+          pemilikId: idPemilik,
+          perangkatId: devId,
+          dibuat: sekarang,
         );
-      }
-    }
-    if (peran == Peran.toko) {
-      final toko = state.toko.where((t) => t.id == idPemilik).firstOrNull;
-      if (toko == null) {
-        throw ApiException('Toko $idPemilik tidak terdaftar', statusCode: 404);
-      }
-      if (!toko.aktif) {
-        throw ApiException(
-          'Akun toko $idPemilik sedang dinonaktifkan oleh Admin Kantor',
-          statusCode: 403,
-        );
-      }
-    }
-    final kunci = kunciPinPeran(peran, idPemilik);
-    final tersimpan = state.pinHash[kunci] ??
-        (peran == Peran.kantor ? _pinKantorEnvHash : null);
-    if (tersimpan == null) {
-      throw ApiException(
-        peran == Peran.kantor
-            ? 'PIN Admin Kantor belum dibuat. Lakukan pengaturan awal Kantor.'
-            : 'PIN untuk ${peran.name} $idPemilik belum diatur oleh Admin Kantor.',
-        statusCode: 403,
-      );
-    }
-    if (!verifikasiPin(pin, tersimpan)) {
-      _log(idPemilik, 'LOGIN GAGAL', 'Percobaan PIN salah (${peran.name})',
-          devId);
-      _changed();
-      throw const ApiException('PIN salah. Periksa kembali PIN perangkat Anda.',
-          statusCode: 401);
-    }
-    final sesi = SesiPerangkat(
-      token: buatTokenSesi(),
-      peran: peran,
-      pemilikId: idPemilik,
-      perangkatId: devId,
-      dibuat: clock(),
-    );
-    state.sesi[sesi.token] = sesi;
-    _log(idPemilik, 'MASUK PERANGKAT', 'Sesi ${peran.name} aktif', devId);
-    _changed();
-    return sesi;
-  }
+        state.sesi[sesi.token] = sesi;
+        _log(idPemilik, 'MASUK PERANGKAT', 'Sesi ${peran.name} aktif', devId);
+        _changed();
+        return sesi;
+      });
 
-  /// Memvalidasi token Bearer + header `X-Perangkat-Id` pada setiap request.
+  /// Memvalidasi token Bearer + header `X-Perangkat-Id` serta TTL sesi pada setiap request.
   SesiPerangkat? validasiSesi(String? token, String? perangkatId) {
     if (token == null ||
         token.isEmpty ||
@@ -291,10 +303,17 @@ class CloudService implements CloudApi {
       return null;
     }
     final devId = perangkatId.trim();
+    final sekarang = clock();
+    String? tokenKedaluwarsa;
+    SesiPerangkat? ditemukan;
     for (final entry in state.sesi.entries) {
       if (samaKonstan(entry.key, token)) {
         final s = entry.value;
         if (!samaKonstan(s.perangkatId, devId)) return null;
+        if (s.sudahKedaluwarsa(sekarang)) {
+          tokenKedaluwarsa = entry.key;
+          break;
+        }
         if (s.peran == Peran.agen) {
           final a = state.agen.where((x) => x.id == s.pemilikId).firstOrNull;
           if (a == null || !a.aktif) return null;
@@ -302,21 +321,48 @@ class CloudService implements CloudApi {
           final t = state.toko.where((x) => x.id == s.pemilikId).firstOrNull;
           if (t == null || !t.aktif) return null;
         }
-        return s;
+        ditemukan = s;
+        break;
       }
     }
-    return null;
+    if (tokenKedaluwarsa != null) {
+      final s = state.sesi.remove(tokenKedaluwarsa);
+      if (s != null) {
+        _log(s.pemilikId, 'SESI KEDALUWARSA',
+            'Sesi ${s.peran.name} habis masa berlakunya', s.perangkatId);
+        _changed();
+      }
+      return null;
+    }
+    return ditemukan;
   }
 
+  /// Memperpanjang masa berlaku sesi aktif (dipanggil otomatis saat sinkronisasi berhasil).
+  Future<SesiPerangkat?> perpanjangSesi(String token) =>
+      writeLock.jalankan(() async {
+        final s = state.sesi[token];
+        if (s == null) return null;
+        final sekarang = clock();
+        if (s.sudahKedaluwarsa(sekarang)) {
+          state.sesi.remove(token);
+          _changed();
+          return null;
+        }
+        final baru = s.perpanjang(sekarang);
+        state.sesi[token] = baru;
+        _changed();
+        return baru;
+      });
+
   @override
-  Future<void> keluarSesi(String token) async {
-    final removed = state.sesi.remove(token);
-    if (removed != null) {
-      _log(removed.pemilikId, 'KELUAR PERANGKAT',
-          'Sesi ${removed.peran.name} diakhiri', removed.perangkatId);
-      _changed();
-    }
-  }
+  Future<void> keluarSesi(String token) => writeLock.jalankan(() async {
+        final removed = state.sesi.remove(token);
+        if (removed != null) {
+          _log(removed.pemilikId, 'KELUAR PERANGKAT',
+              'Sesi ${removed.peran.name} diakhiri', removed.perangkatId);
+          _changed();
+        }
+      });
 
   @override
   Future<void> aturPinPerangkat({
@@ -325,24 +371,27 @@ class CloudService implements CloudApi {
     required String pinBaru,
     required String oleh,
     String? kecualiToken,
-  }) async {
-    validasiFormatPin(pinBaru);
-    final idPemilik = peran == Peran.kantor ? 'KANTOR' : pemilikId.trim();
-    if (peran == Peran.agen && !state.agen.any((a) => a.id == idPemilik)) {
-      throw ApiException('Agen $idPemilik tidak terdaftar', statusCode: 404);
-    }
-    if (peran == Peran.toko && !state.toko.any((t) => t.id == idPemilik)) {
-      throw ApiException('Toko $idPemilik tidak terdaftar', statusCode: 404);
-    }
-    state.pinHash[kunciPinPeran(peran, idPemilik)] = hashPin(pinBaru);
-    // Cabut sesi lama perangkat terkait agar perangkat tak berizin tidak bisa lanjut sinkron.
-    state.sesi.removeWhere((token, s) =>
-        s.peran == peran &&
-        s.pemilikId == idPemilik &&
-        token != kecualiToken);
-    _log(oleh, 'ATUR PIN', 'PIN ${peran.name} $idPemilik diperbarui');
-    _changed();
-  }
+  }) =>
+      writeLock.jalankan(() async {
+        validasiFormatPin(pinBaru);
+        final idPemilik = peran == Peran.kantor ? 'KANTOR' : pemilikId.trim();
+        if (peran == Peran.agen && !state.agen.any((a) => a.id == idPemilik)) {
+          throw ApiException('Agen $idPemilik tidak terdaftar',
+              statusCode: 404);
+        }
+        if (peran == Peran.toko && !state.toko.any((t) => t.id == idPemilik)) {
+          throw ApiException('Toko $idPemilik tidak terdaftar',
+              statusCode: 404);
+        }
+        state.pinHash[kunciPinPeran(peran, idPemilik)] = hashPin(pinBaru);
+        // Cabut sesi lama perangkat terkait agar perangkat tak berizin tidak bisa lanjut sinkron.
+        state.sesi.removeWhere((token, s) =>
+            s.peran == peran &&
+            s.pemilikId == idPemilik &&
+            token != kecualiToken);
+        _log(oleh, 'ATUR PIN', 'PIN ${peran.name} $idPemilik diperbarui');
+        _changed();
+      });
 
   // ---------------------------------------------------------------- master CRUD
 
@@ -513,47 +562,50 @@ class CloudService implements CloudApi {
   // ---------------------------------------------------------------- sinkron
 
   @override
-  Future<SyncResponse> sinkron(SyncRequest req) async {
-    final diterima = <String>[];
-    final duplikat = <String>[];
-    final ditolak = <String, String>{};
-    final tunda = <String, String>{};
+  Future<SyncResponse> sinkron(SyncRequest req) => writeLock.jalankan(() async {
+        final diterima = <String>[];
+        final duplikat = <String>[];
+        final ditolak = <String, String>{};
+        final tunda = <String, String>{};
 
-    for (final c in req.catatan) {
-      if (state.diproses.contains(c.id)) {
-        duplikat.add(c.id);
-        continue;
-      }
-      final hasil = _proses(c, req);
-      if (hasil.alasan == null) {
-        state.diproses.add(c.id);
-        diterima.add(c.id);
-      } else if (hasil.sementara) {
-        tunda[c.id] = hasil.alasan!;
-        _log(req.pemilikId, 'TUNDA', '${c.tipe} ${c.id}: ${hasil.alasan}',
-            req.perangkatId);
-      } else {
-        ditolak[c.id] = hasil.alasan!;
-        _log(req.pemilikId, 'TOLAK', '${c.tipe} ${c.id}: ${hasil.alasan}',
-            req.perangkatId);
-      }
-    }
-    if (duplikat.isNotEmpty) {
-      _log(req.pemilikId, 'DUPLIKAT',
-          '${duplikat.length} catatan kiriman ulang diabaikan', req.perangkatId);
-    }
-    if (req.catatan.isNotEmpty) {
-      _log(
-        req.pemilikId,
-        'SINKRON',
-        '${diterima.length} diterima, ${duplikat.length} duplikat, '
-            '${tunda.length} ditunda, ${ditolak.length} ditolak',
-        req.perangkatId,
-      );
-      _changed();
-    }
-    return _respons(req, diterima, duplikat, ditolak, tunda);
-  }
+        for (final c in req.catatan) {
+          if (state.diproses.contains(c.id)) {
+            duplikat.add(c.id);
+            continue;
+          }
+          final hasil = _proses(c, req);
+          if (hasil.alasan == null) {
+            state.diproses.add(c.id);
+            diterima.add(c.id);
+          } else if (hasil.sementara) {
+            tunda[c.id] = hasil.alasan!;
+            _log(req.pemilikId, 'TUNDA', '${c.tipe} ${c.id}: ${hasil.alasan}',
+                req.perangkatId);
+          } else {
+            ditolak[c.id] = hasil.alasan!;
+            _log(req.pemilikId, 'TOLAK', '${c.tipe} ${c.id}: ${hasil.alasan}',
+                req.perangkatId);
+          }
+        }
+        if (duplikat.isNotEmpty) {
+          _log(
+              req.pemilikId,
+              'DUPLIKAT',
+              '${duplikat.length} catatan kiriman ulang diabaikan',
+              req.perangkatId);
+        }
+        if (req.catatan.isNotEmpty) {
+          _log(
+            req.pemilikId,
+            'SINKRON',
+            '${diterima.length} diterima, ${duplikat.length} duplikat, '
+                '${tunda.length} ditunda, ${ditolak.length} ditolak',
+            req.perangkatId,
+          );
+          _changed();
+        }
+        return _respons(req, diterima, duplikat, ditolak, tunda);
+      });
 
   SyncResponse _respons(
     SyncRequest req,
@@ -1413,82 +1465,84 @@ class CloudService implements CloudApi {
     BackupSnapshot snapshot,
     String oleh, {
     String? pertahankanTokenSesi,
-  }) async {
-    if (snapshot.versiSkema != BackupSnapshot.versiSkemaSaatIni) {
-      throw ApiException(
-        'Versi skema backup (${snapshot.versiSkema}) tidak didukung server ini',
-      );
-    }
-    if (!snapshot.checksumValid) {
-      throw const ApiException(
-        'Checksum SHA-256 backup tidak cocok. Berkas mungkin rusak atau diubah.',
-      );
-    }
-    final CloudState pulih;
-    try {
-      pulih = CloudState.fromJson(snapshot.data);
-    } catch (e) {
-      throw ApiException('Isi data backup tidak valid: $e');
-    }
-    if (pulih.tarif.isEmpty) {
-      throw const ApiException(
-          'Backup tidak memiliki konfigurasi tarif angkut yang valid');
-    }
+  }) =>
+      writeLock.jalankan(() async {
+        if (snapshot.versiSkema != BackupSnapshot.versiSkemaSaatIni) {
+          throw ApiException(
+            'Versi skema backup (${snapshot.versiSkema}) tidak didukung server ini',
+          );
+        }
+        if (!snapshot.checksumValid) {
+          throw const ApiException(
+            'Checksum SHA-256 backup tidak cocok. Berkas mungkin rusak atau diubah.',
+          );
+        }
+        final CloudState pulih;
+        try {
+          pulih = CloudState.fromJson(snapshot.data);
+        } catch (e) {
+          throw ApiException('Isi data backup tidak valid: $e');
+        }
+        if (pulih.tarif.isEmpty) {
+          throw const ApiException(
+              'Backup tidak memiliki konfigurasi tarif angkut yang valid');
+        }
 
-    // Pertahankan sesi admin yang sedang menjalankan restore + hash PIN Kantor jika backup kosong.
-    final kunciKantor = kunciPinPeran(Peran.kantor, 'KANTOR');
-    final pinKantorLama = state.pinHash[kunciKantor];
-    final sesiAdminSaatIni =
-        pertahankanTokenSesi == null ? null : state.sesi[pertahankanTokenSesi];
+        // Pertahankan sesi admin yang sedang menjalankan restore + hash PIN Kantor jika backup kosong.
+        final kunciKantor = kunciPinPeran(Peran.kantor, 'KANTOR');
+        final pinKantorLama = state.pinHash[kunciKantor];
+        final sesiAdminSaatIni = pertahankanTokenSesi == null
+            ? null
+            : state.sesi[pertahankanTokenSesi];
 
-    state.kampung = pulih.kampung;
-    state.barang = pulih.barang;
-    state.agen = pulih.agen;
-    state.toko = pulih.toko;
-    state.tarif = pulih.tarif;
-    state.warga
-      ..clear()
-      ..addAll(pulih.warga);
-    state.transaksi
-      ..clear()
-      ..addAll(pulih.transaksi);
-    state.konfirmasi
-      ..clear()
-      ..addAll(pulih.konfirmasi);
-    state.batch
-      ..clear()
-      ..addAll(pulih.batch);
-    state.audit
-      ..clear()
-      ..addAll(pulih.audit);
-    state.diproses
-      ..clear()
-      ..addAll(pulih.diproses);
-    state.input = pulih.input;
-    state.pinHash
-      ..clear()
-      ..addAll(pulih.pinHash);
-    if (!state.pinHash.containsKey(kunciKantor) &&
-        _pinKantorEnvHash == null &&
-        pinKantorLama != null) {
-      state.pinHash[kunciKantor] = pinKantorLama;
-    }
-    // Cabut semua sesi perangkat lama setelah restore, kecuali sesi Admin Kantor pemanggil.
-    state.sesi.clear();
-    if (sesiAdminSaatIni != null) {
-      state.sesi[sesiAdminSaatIni.token] = sesiAdminSaatIni;
-    }
+        state.kampung = pulih.kampung;
+        state.barang = pulih.barang;
+        state.agen = pulih.agen;
+        state.toko = pulih.toko;
+        state.tarif = pulih.tarif;
+        state.warga
+          ..clear()
+          ..addAll(pulih.warga);
+        state.transaksi
+          ..clear()
+          ..addAll(pulih.transaksi);
+        state.konfirmasi
+          ..clear()
+          ..addAll(pulih.konfirmasi);
+        state.batch
+          ..clear()
+          ..addAll(pulih.batch);
+        state.audit
+          ..clear()
+          ..addAll(pulih.audit);
+        state.diproses
+          ..clear()
+          ..addAll(pulih.diproses);
+        state.input = pulih.input;
+        state.pinHash
+          ..clear()
+          ..addAll(pulih.pinHash);
+        if (!state.pinHash.containsKey(kunciKantor) &&
+            _pinKantorEnvHash == null &&
+            pinKantorLama != null) {
+          state.pinHash[kunciKantor] = pinKantorLama;
+        }
+        // Cabut semua sesi perangkat lama setelah restore, kecuali sesi Admin Kantor pemanggil.
+        state.sesi.clear();
+        if (sesiAdminSaatIni != null) {
+          state.sesi[sesiAdminSaatIni.token] = sesiAdminSaatIni;
+        }
 
-    final ringkasan = _ringkasanState(state);
-    _log(
-      oleh,
-      'PULIHKAN BACKUP',
-      'Database dipulihkan dari snapshot ${tanggalJam(snapshot.dibuatPada)} '
-          '(${ringkasan.transaksi} transaksi, ${ringkasan.warga} warga)',
-    );
-    _changed();
-    return ringkasan;
-  }
+        final ringkasan = _ringkasanState(state);
+        _log(
+          oleh,
+          'PULIHKAN BACKUP',
+          'Database dipulihkan dari snapshot ${tanggalJam(snapshot.dibuatPada)} '
+              '(${ringkasan.transaksi} transaksi, ${ringkasan.warga} warga)',
+        );
+        _changed();
+        return ringkasan;
+      });
 }
 
 String _dua(int n) => n.toString().padLeft(2, '0');

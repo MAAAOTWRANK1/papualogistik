@@ -1,6 +1,7 @@
 import 'api.dart';
 import 'auth.dart';
 import 'models.dart';
+import 'mutex.dart';
 
 /// Hub kecamatan (VSAT + server lokal): store-and-forward yang tahan putus daya,
 /// menyimpan cache sesi terautentikasi perangkat, dan aman dari race condition.
@@ -32,6 +33,9 @@ class HubService {
   MasterData? _master;
   DateTime? terakhirTeruskan;
   bool _sedangMeneruskan = false;
+
+  /// Antrean kunci penulisan asinkron untuk mencegah race condition antrean & disk.
+  final AsyncMutex writeLock = AsyncMutex();
 
   HubService(
     this.id,
@@ -67,20 +71,21 @@ class HubService {
     required String pemilikId,
     required String perangkatId,
     required String pin,
-  }) async {
-    final sesi = await upstream.masuk(
-      peran: peran,
-      pemilikId: pemilikId,
-      perangkatId: perangkatId,
-      pin: pin,
-    );
-    _sesi[sesi.token] = sesi;
-    _tokenPerangkat[sesi.perangkatId] = sesi.token;
-    onChanged?.call();
-    return sesi;
-  }
+  }) =>
+      writeLock.jalankan(() async {
+        final sesi = await upstream.masuk(
+          peran: peran,
+          pemilikId: pemilikId,
+          perangkatId: perangkatId,
+          pin: pin,
+        );
+        _sesi[sesi.token] = sesi;
+        _tokenPerangkat[sesi.perangkatId] = sesi.token;
+        onChanged?.call();
+        return sesi;
+      });
 
-  /// Memvalidasi token sesi + ID perangkat di cache hub (dan status aktif master).
+  /// Memvalidasi token sesi + ID perangkat + TTL di cache hub (dan status aktif master).
   SesiPerangkat? validasiSesi(String? token, String? perangkatId) {
     if (token == null ||
         token.isEmpty ||
@@ -89,74 +94,92 @@ class HubService {
       return null;
     }
     final devId = perangkatId.trim();
+    final sekarang = clock();
+    String? tokenKedaluwarsa;
+    SesiPerangkat? ditemukan;
     for (final entry in _sesi.entries) {
       if (samaKonstan(entry.key, token) &&
           samaKonstan(entry.value.perangkatId, devId)) {
         final s = entry.value;
+        if (s.sudahKedaluwarsa(sekarang)) {
+          tokenKedaluwarsa = entry.key;
+          break;
+        }
         final m = _master;
         if (m != null) {
-          if (s.peran == Peran.agen && !(m.agenById[s.pemilikId]?.aktif ?? false)) {
+          if (s.peran == Peran.agen &&
+              !(m.agenById[s.pemilikId]?.aktif ?? false)) {
             return null;
           }
-          if (s.peran == Peran.toko && !(m.tokoById[s.pemilikId]?.aktif ?? false)) {
+          if (s.peran == Peran.toko &&
+              !(m.tokoById[s.pemilikId]?.aktif ?? false)) {
             return null;
           }
         }
-        return s;
+        ditemukan = s;
+        break;
       }
     }
-    return null;
-  }
-
-  Future<void> keluarSesi(String token) async {
-    final s = _sesi.remove(token);
-    if (s != null && _tokenPerangkat[s.perangkatId] == token) {
-      _tokenPerangkat.remove(s.perangkatId);
-    }
-    try {
-      await upstream.keluarSesi(token);
-    } catch (_) {}
-    onChanged?.call();
-  }
-
-  Future<SyncResponse> sinkron(SyncRequest req) async {
-    final a = _antrean.putIfAbsent(req.perangkatId, () => _Antrean(req));
-    a.req = req;
-    final diterima = <String>[];
-    final duplikat = <String>[];
-    for (final c in req.catatan) {
-      if (_sudahDiteruskan.contains(c.id) ||
-          a.catatan.any((x) => x.id == c.id)) {
-        duplikat.add(c.id);
-      } else {
-        a.catatan.add(c);
-        diterima.add(c.id);
+    if (tokenKedaluwarsa != null) {
+      final s = _sesi.remove(tokenKedaluwarsa);
+      if (s != null && _tokenPerangkat[s.perangkatId] == tokenKedaluwarsa) {
+        _tokenPerangkat.remove(s.perangkatId);
       }
+      onChanged?.call();
+      return null;
     }
-    if (_master == null) {
-      try {
-        _master = await upstream.master();
-      } catch (_) {
+    return ditemukan;
+  }
+
+  Future<void> keluarSesi(String token) => writeLock.jalankan(() async {
+        final s = _sesi.remove(token);
+        if (s != null && _tokenPerangkat[s.perangkatId] == token) {
+          _tokenPerangkat.remove(s.perangkatId);
+        }
+        try {
+          await upstream.keluarSesi(token);
+        } catch (_) {}
         onChanged?.call();
-        throw const ApiException(
-            'Data disimpan di hub, tetapi hub belum memiliki data master dari cloud');
-      }
-    }
-    final cache = _cache[req.perangkatId];
-    final ditolak = _ditolak.remove(req.perangkatId) ?? {};
-    onChanged?.call();
-    return SyncResponse(
-      diterima: diterima,
-      duplikat: duplikat,
-      ditolak: ditolak,
-      tujuan: 'hub',
-      master: _master!,
-      warga: cache?.warga ?? const [],
-      transaksi: cache?.transaksi ?? const [],
-      konfirmasi: cache?.konfirmasi ?? const [],
-      waktuServer: clock(),
-    );
-  }
+      });
+
+  Future<SyncResponse> sinkron(SyncRequest req) => writeLock.jalankan(() async {
+        final a = _antrean.putIfAbsent(req.perangkatId, () => _Antrean(req));
+        a.req = req;
+        final diterima = <String>[];
+        final duplikat = <String>[];
+        for (final c in req.catatan) {
+          if (_sudahDiteruskan.contains(c.id) ||
+              a.catatan.any((x) => x.id == c.id)) {
+            duplikat.add(c.id);
+          } else {
+            a.catatan.add(c);
+            diterima.add(c.id);
+          }
+        }
+        if (_master == null) {
+          try {
+            _master = await upstream.master();
+          } catch (_) {
+            onChanged?.call();
+            throw const ApiException(
+                'Data disimpan di hub, tetapi hub belum memiliki data master dari cloud');
+          }
+        }
+        final cache = _cache[req.perangkatId];
+        final ditolak = _ditolak.remove(req.perangkatId) ?? {};
+        onChanged?.call();
+        return SyncResponse(
+          diterima: diterima,
+          duplikat: duplikat,
+          ditolak: ditolak,
+          tujuan: 'hub',
+          master: _master!,
+          warga: cache?.warga ?? const [],
+          transaksi: cache?.transaksi ?? const [],
+          konfirmasi: cache?.konfirmasi ?? const [],
+          waktuServer: clock(),
+        );
+      });
 
   /// Meneruskan semua antrean ke cloud secara aman (anti-overlap & tidak
   /// menghapus catatan baru yang datang selama pengiriman berlangsung).
@@ -165,9 +188,11 @@ class HubService {
     _sedangMeneruskan = true;
     var n = 0;
     try {
-      for (final e in _antrean.entries.toList()) {
+      final daftar = await writeLock.jalankan(() => _antrean.entries.toList());
+      for (final e in daftar) {
         final a = e.value;
-        final dikirim = List<CatatanSinkron>.of(a.catatan);
+        final dikirim =
+            await writeLock.jalankan(() => List<CatatanSinkron>.of(a.catatan));
         final req = SyncRequest(
           perangkatId: a.req.perangkatId,
           peran: a.req.peran,
@@ -183,33 +208,47 @@ class HubService {
           res = await client.sinkron(req);
         } on ApiException catch (err) {
           if (err.statusCode == 401 || err.statusCode == 403) {
-            // Sesi perangkat ini dicabut (PIN diubah / akun non-aktif):
-            // bersihkan cache sesi lokal agar tidak memblokir antrean perangkat lain.
-            if (tok != null) _sesi.remove(tok);
-            _tokenPerangkat.remove(a.req.perangkatId);
+            await writeLock.jalankan(() {
+              // Sesi perangkat ini dicabut (PIN diubah / akun non-aktif / kedaluwarsa):
+              // bersihkan cache sesi lokal agar tidak memblokir antrean perangkat lain.
+              if (tok != null) _sesi.remove(tok);
+              _tokenPerangkat.remove(a.req.perangkatId);
+              onChanged?.call();
+            });
             continue;
           }
           rethrow;
         }
-        final selesai = <String>{
-          ...res.diterima,
-          ...res.duplikat,
-          ...res.ditolak.keys,
-        };
-        n += res.diterima.length;
-        _sudahDiteruskan.addAll(selesai);
-        a.catatan.removeWhere((c) => selesai.contains(c.id));
-        _cache[e.key] = res;
-        _master = res.master;
-        if (res.ditolak.isNotEmpty) {
-          (_ditolak[e.key] ??= {}).addAll(res.ditolak);
-        }
+        await writeLock.jalankan(() {
+          final selesai = <String>{
+            ...res.diterima,
+            ...res.duplikat,
+            ...res.ditolak.keys,
+          };
+          n += res.diterima.length;
+          _sudahDiteruskan.addAll(selesai);
+          a.catatan.removeWhere((c) => selesai.contains(c.id));
+          _cache[e.key] = res;
+          _master = res.master;
+          if (res.ditolak.isNotEmpty) {
+            (_ditolak[e.key] ??= {}).addAll(res.ditolak);
+          }
+          if (tok != null && sesi != null) {
+            _sesi[tok] = sesi.perpanjang(clock());
+          }
+          onChanged?.call();
+        });
       }
       if (_antrean.isEmpty || _master == null) {
-        _master = await upstream.master();
+        final segar = await upstream.master();
+        await writeLock.jalankan(() {
+          _master = segar;
+        });
       }
-      terakhirTeruskan = clock();
-      onChanged?.call();
+      await writeLock.jalankan(() {
+        terakhirTeruskan = clock();
+        onChanged?.call();
+      });
       return n;
     } finally {
       _sedangMeneruskan = false;

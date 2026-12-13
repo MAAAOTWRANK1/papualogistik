@@ -66,6 +66,10 @@ Future<void> main(List<String> args) async {
 
   if (a['mode'] == 'cloud') {
     final berkas = File((a['data'] as String?) ?? 'data/cloud.json');
+    final dataDir = berkas.parent;
+    final logger = StructuredFileLogger(
+        Directory('${dataDir.path}${Platform.pathSeparator}logs'));
+    final rateLimiter = AuthRateLimiter();
     final state = muatState(berkas, contoh: a['contoh'] as bool);
     final cloud = CloudService(
       state,
@@ -73,11 +77,26 @@ Future<void> main(List<String> args) async {
       onChanged: () => simpanState(berkas, state),
     );
     simpanState(berkas, state);
+
+    // Auto-backup harian ke data/backups/ dengan retensi 14 hari.
+    final backupDir =
+        Directory('${dataDir.path}${Platform.pathSeparator}backups');
+    final autoBackup = AutoBackupManager(cloud, backupDir, retensiHari: 14);
+    autoBackup.bersihkanBackupLama();
+    autoBackup.mulaiJadwal(
+      onSukses: (f) => stdout
+          .writeln('[${DateTime.now()}] Auto-backup harian tersimpan: ${f.path}'),
+      onGalat: (e) =>
+          stderr.writeln('[${DateTime.now()}] Gagal auto-backup harian: $e'),
+    );
+
     final s = await io.serve(
       ruteCloud(
         cloud,
         kunci: kunci,
         corsOrigins: corsOrigins,
+        rateLimiter: rateLimiter,
+        logger: logger,
         onBeforeRestore: () {
           final bak = cadangkanFileSebelumRestore(berkas);
           if (bak != null) {
@@ -90,8 +109,10 @@ Future<void> main(List<String> args) async {
       port,
     );
     stdout.writeln(
-        'Cloud PapuaLogistik berjalan di http://${s.address.host}:${s.port}');
+        'Cloud PapuaLogistik v$versiServerDefault berjalan di http://${s.address.host}:${s.port}');
     stdout.writeln('Penyimpanan persisten: ${berkas.absolute.path}');
+    stdout.writeln('Log harian: ${logger.direktoriLog.absolute.path}');
+    stdout.writeln('Auto-backup harian (retensi 14 hari): ${backupDir.absolute.path}');
     final auth = await cloud.statusAuth();
     stdout.writeln(auth.kantorTerdaftar
         ? 'Proteksi PIN aktif: perangkat wajib masuk dengan PIN terdaftar.'
@@ -104,6 +125,10 @@ Future<void> main(List<String> args) async {
       exit(64);
     }
     final berkas = File((a['data'] as String?) ?? 'data/hub.json');
+    final dataDir = berkas.parent;
+    final logger = StructuredFileLogger(
+        Directory('${dataDir.path}${Platform.pathSeparator}logs'));
+    final rateLimiter = AuthRateLimiter();
     final upstreamBase = HttpCloudApi(up, kunci: kunci);
     late final HubService hub;
     hub = muatHubState(
@@ -116,7 +141,15 @@ Future<void> main(List<String> args) async {
     );
     simpanHubState(berkas, hub);
     final s = await io.serve(
-        ruteHub(hub, kunci: kunci, corsOrigins: corsOrigins), host, port);
+        ruteHub(
+          hub,
+          kunci: kunci,
+          corsOrigins: corsOrigins,
+          rateLimiter: rateLimiter,
+          logger: logger,
+        ),
+        host,
+        port);
     stdout.writeln(
         'Hub ${hub.id} berjalan di http://${s.address.host}:${s.port}, meneruskan ke $up setiap ${a['interval']} detik');
     stdout.writeln(

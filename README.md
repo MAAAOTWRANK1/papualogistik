@@ -6,7 +6,7 @@
 
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Dart](https://img.shields.io/badge/Dart-3.8%2B-0175C2?logo=dart&logoColor=white)](https://dart.dev)
-[![Tests](https://img.shields.io/badge/Tests-27%2F27%20Passing-2ea44f?logo=checkmarx&logoColor=white)](#-pengujian--qaqc)
+[![Tests](https://img.shields.io/badge/Tests-33%2F33%20Passing-2ea44f?logo=checkmarx&logoColor=white)](#-pengujian--qaqc)
 [![Architecture](https://img.shields.io/badge/Architecture-Offline--First%20Hybrid-FF8C00)](#-arsitektur-sistem)
 [![Course](https://img.shields.io/badge/MPPL-Final%20Project-6f42c1)](#-skenario-live-demo-5-menit)
 
@@ -69,6 +69,7 @@ flowchart LR
 | [`server/`](server/) | Backend **REST API** (`dart` + `shelf` + `shelf_router`) yang dapat berjalan sebagai **Cloud Server** (sumber data resmi) atau **Hub Kecamatan** (*store-and-forward* persisten ke disk). |
 | [`mulai_server_demo.bat`](mulai_server_demo.bat) | Skrip cepat **Windows** (klik dua kali) untuk menyalakan server lokal di port `8080` sekaligus menampilkan IP Hotspot laptop. |
 | [`mulai_server_demo.sh`](mulai_server_demo.sh) | Skrip cepat **macOS / Linux** untuk menyalakan server lokal di port `8080`. |
+| [`DEPLOY_PRODUKSI.md`](DEPLOY_PRODUKSI.md) | Panduan lengkap rilis produksi: pembuatan keystore Android, reverse proxy HTTPS (Caddy/Nginx), systemd, dan SOP backup/restore. |
 
 ---
 
@@ -158,9 +159,9 @@ Seluruh paket telah diverifikasi melalui analisis statis dan *automated test sui
 
 | Paket | Perintah | Hasil | Cakupan Pengujian |
 | :--- | :--- | :---: | :--- |
-| `papua_core` | `dart analyze && dart test` | **16 / 16 Lulus** | Tarif zona, anti-duplikat, RBAC, auth PIN, hub store-and-forward, batch bayar, indikator MOV, ekspor CSV, ESC/POS |
-| `server` | `dart analyze && dart test` | **5 / 5 Lulus** | Alur HTTP HP → Hub → Cloud, proteksi 401/403, CRUD master & PIN, persistensi hub ke disk, ekspor CSV, backup/restore SHA-256, soft-delete |
-| `app` | `flutter analyze && flutter test` | **6 / 6 Lulus** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur UI Agen hingga Struk & Thermal 58mm |
+| `papua_core` | `dart analyze && dart test` | **19 / 19 Lulus** | Tarif zona, anti-duplikat, RBAC, auth PIN, TTL sesi, AsyncMutex, SemVer, hub store-and-forward, batch bayar, indikator MOV, ekspor CSV, ESC/POS |
+| `server` | `dart analyze && dart test` | **7 / 7 Lulus** | Alur HTTP HP → Hub → Cloud, proteksi 401/403, rate limiter 429, versi protokol 426, CRUD master & PIN, persistensi hub, ekspor CSV, auto-backup 14 hari & restore SHA-256, structured logging |
+| `app` | `flutter analyze && flutter test` | **7 / 7 Lulus** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur UI Agen hingga Struk & Thermal 58mm, Auto-Lock PIN 15 menit & global error handler |
 
 ```bash
 cd papua_core && dart pub get && dart analyze && dart test

@@ -19,6 +19,7 @@ class HttpCloudApi implements CloudApi {
   final http.Client _c;
   final bool _milikSendiri;
   final Duration batasWaktu;
+  final String versiAplikasi;
 
   HttpCloudApi(
     String url, {
@@ -27,6 +28,7 @@ class HttpCloudApi implements CloudApi {
     this.perangkatId,
     http.Client? client,
     this.batasWaktu = const Duration(seconds: 20),
+    this.versiAplikasi = versiAplikasiDefault,
   })  : dasar = Uri.parse(url.endsWith('/') ? url : '$url/'),
         _c = client ?? http.Client(),
         _milikSendiri = client == null;
@@ -39,6 +41,7 @@ class HttpCloudApi implements CloudApi {
         perangkatId: idPerangkat,
         client: _c,
         batasWaktu: batasWaktu,
+        versiAplikasi: versiAplikasi,
       );
 
   void aturSesi({String? token, String? idPerangkat}) {
@@ -52,6 +55,7 @@ class HttpCloudApi implements CloudApi {
 
   Map<String, String> get _header => {
         'content-type': 'application/json',
+        'x-app-version': versiAplikasi,
         if (kunci != null && kunci!.isNotEmpty) 'x-api-key': kunci!,
         if (tokenSesi != null && tokenSesi!.isNotEmpty)
           'authorization': 'Bearer $tokenSesi'

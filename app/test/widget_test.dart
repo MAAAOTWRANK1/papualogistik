@@ -159,4 +159,35 @@ void main() {
     expect(s.outbox, hasLength(1));
     await tester.pump(const Duration(seconds: 1));
   });
+
+  test('Fase 4: Auto-Lock PIN 15 menit (offline) & penyimpanan galat fatal',
+      () async {
+    final s = await buatState();
+    await s.masukDenganPin(Peran.agen, 'AG01', pinDemoDefault);
+    expect(s.siap, isTrue);
+    expect(s.terkunci, isFalse);
+
+    final t0 = DateTime(2026, 6, 1, 10, 0);
+    // Background 10 menit (< 15 menit) -> tidak terkunci
+    s.catatMasukLatarBelakang(t0);
+    s.periksaAutoLock(t0.add(const Duration(minutes: 10)));
+    expect(s.terkunci, isFalse);
+
+    // Background 16 menit (>= 15 menit) -> terkunci otomatis
+    s.catatMasukLatarBelakang(t0);
+    s.periksaAutoLock(t0.add(const Duration(minutes: 16)));
+    expect(s.terkunci, isTrue);
+
+    // PIN salah tidak membuka kunci; PIN benar membuka kunci secara offline
+    expect(s.bukaKunciDenganPin('9999'), isFalse);
+    expect(s.terkunci, isTrue);
+    expect(s.bukaKunciDenganPin(pinDemoDefault), isTrue);
+    expect(s.terkunci, isFalse);
+
+    // Global error summary tersimpan lokal & menyensor kredensial
+    await s.simpanGalatFatal('Error saat kirim pin=123456 token=rahasia');
+    expect(s.galatFatalTerakhir, isNotNull);
+    expect(s.galatFatalTerakhir, isNot(contains('123456')));
+    expect(s.galatFatalTerakhir, contains('[REDACTED]'));
+  });
 }

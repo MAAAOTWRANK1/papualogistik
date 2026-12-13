@@ -17,3 +17,8 @@ pubspec.lock
 *.bak.*
 server/data/
 .env*
+
+# Android release signing secrets (WAJIB tidak pernah masuk Git)
+app/android/key.properties
+*.jks
+*.keystore

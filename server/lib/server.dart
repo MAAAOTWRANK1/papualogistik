@@ -5,6 +5,10 @@ import 'package:papua_core/papua_core.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 
+import 'src/hardening.dart';
+
+export 'src/hardening.dart';
+
 /// Batas ukuran body JSON standar per request (2 MB).
 const _batasBodyByte = 2 * 1024 * 1024;
 
@@ -124,10 +128,47 @@ bool _originLokal(String origin) {
   return uri.host == 'localhost' || uri.host == '127.0.0.1';
 }
 
+String _ekstrakIp(Request req) {
+  final xff = req.headers['x-forwarded-for'];
+  if (xff != null && xff.trim().isNotEmpty) {
+    return xff.split(',').first.trim();
+  }
+  final info = req.context['shelf.io.connection_info'];
+  if (info is HttpConnectionInfo) {
+    return info.remoteAddress.address;
+  }
+  return 'unknown';
+}
+
+Response _tolakRateLimit(Duration sisa) {
+  final detik = sisa.inSeconds < 1 ? 1 : sisa.inSeconds;
+  return Response(
+    429,
+    body: jsonEncode({
+      'galat': AuthRateLimiter.formatPesanBlokir(sisa),
+      'retryAfterDetik': detik,
+    }),
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'retry-after': '$detik',
+    },
+  );
+}
+
 /// Middleware: CORS ketat (tanpa wildcard pada endpoint terautentikasi),
-/// kunci API opsional (constant-time), dan penanganan galat bersih.
-Middleware dasar({String? kunci, List<String>? corsOrigins}) =>
+/// kunci API opsional (constant-time), pengecekan versi protokol `X-App-Version`,
+/// structured file logging (dengan redaksi kredensial), dan penanganan galat bersih.
+Middleware dasar({
+  String? kunci,
+  List<String>? corsOrigins,
+  StructuredFileLogger? logger,
+  String serverVersion = versiServerDefault,
+  String minAppVersion = minVersiAplikasiDefault,
+}) =>
     (inner) => (req) async {
+          final sw = Stopwatch()..start();
+          final ip = _ekstrakIp(req);
+          final perangkatId = req.headers['x-perangkat-id'];
           final origin = req.headers['origin'];
           String? allowOrigin;
           if (origin != null && origin.isNotEmpty) {
@@ -141,47 +182,93 @@ Middleware dasar({String? kunci, List<String>? corsOrigins}) =>
             'access-control-allow-origin': ?allowOrigin,
             if (allowOrigin != null) 'vary': 'origin',
             'access-control-allow-headers':
-                'content-type, authorization, x-perangkat-id, x-api-key',
+                'content-type, authorization, x-perangkat-id, x-api-key, x-app-version',
             'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
           };
+
+          Response selesai(Response res, {Object? error}) {
+            sw.stop();
+            logger?.catatRequest(
+              method: req.method,
+              path: '/${req.url.path}',
+              status: res.statusCode,
+              durasiMs: sw.elapsedMilliseconds,
+              perangkatId: perangkatId,
+              ip: ip,
+              error: error,
+            );
+            return res.change(headers: cors);
+          }
+
           if (req.method == 'OPTIONS') return Response.ok('', headers: cors);
+
+          // Cek kompatibilitas versi aplikasi via header X-App-Version (kecuali /status).
+          final appVer = req.headers['x-app-version'];
+          if (req.url.path != 'status' &&
+              appVer != null &&
+              appVer.trim().isNotEmpty &&
+              !versiKompatibel(appVer, minAppVersion)) {
+            final pesan =
+                'Versi aplikasi ($appVer) terlalu lama. Minimal versi $minAppVersion. Silakan perbarui APK.';
+            return selesai(
+              _json({
+                'galat': pesan,
+                'minAppVersion': minAppVersion,
+                'serverVersion': serverVersion,
+              }, 426),
+              error: pesan,
+            );
+          }
+
           if (kunci != null && kunci.isNotEmpty && req.url.path != 'status') {
             final apiKey = req.headers['x-api-key'] ?? '';
             final bearer = _ekstrakBearer(req) ?? '';
             final cocok =
                 samaKonstan(apiKey, kunci) || samaKonstan(bearer, kunci);
             if (!cocok) {
-              return _json({'galat': 'Kunci API salah'}, 401)
-                  .change(headers: cors);
+              return selesai(_json({'galat': 'Kunci API salah'}, 401),
+                  error: 'Kunci API salah');
             }
           }
           try {
             final res = await inner(req);
-            return res.change(headers: cors);
+            return selesai(res);
           } on ApiException catch (e) {
-            return _json({'galat': e.pesan}, e.statusCode)
-                .change(headers: cors);
+            return selesai(_json({'galat': e.pesan}, e.statusCode),
+                error: e.pesan);
           } on FormatException catch (e) {
-            return _json({'galat': 'Data tidak valid: ${e.message}'}, 400)
-                .change(headers: cors);
-          } on TypeError {
-            return _json({'galat': 'Format tipe data JSON tidak sesuai'}, 400)
-                .change(headers: cors);
+            final msg = 'Data tidak valid: ${e.message}';
+            return selesai(_json({'galat': msg}, 400), error: msg);
+          } on TypeError catch (e) {
+            return selesai(
+              _json({'galat': 'Format tipe data JSON tidak sesuai'}, 400),
+              error: e,
+            );
           } on ArgumentError catch (e) {
-            return _json({'galat': 'Parameter tidak valid: ${e.message}'}, 400)
-                .change(headers: cors);
+            final msg = 'Parameter tidak valid: ${e.message}';
+            return selesai(_json({'galat': msg}, 400), error: msg);
+          } catch (e) {
+            return selesai(
+              _json({'galat': 'Terjadi kesalahan internal server'}, 500),
+              error: e,
+            );
           }
         };
 
 /// Rute untuk mode cloud (server lokal laptop / pusat) dengan autentikasi PIN
-/// perangkat, validasi header `Authorization` + `X-Perangkat-Id`, CRUD Master Data,
-/// ekspor CSV, dan backup/restore ber-checksum SHA-256.
+/// perangkat, rate limiter anti brute-force, validasi header `Authorization` +
+/// `X-Perangkat-Id`, CRUD Master Data, ekspor CSV, dan backup/restore SHA-256.
 Handler ruteCloud(
   CloudService cloud, {
   String? kunci,
   List<String>? corsOrigins,
   void Function()? onBeforeRestore,
+  AuthRateLimiter? rateLimiter,
+  StructuredFileLogger? logger,
+  String serverVersion = versiServerDefault,
+  String minAppVersion = minVersiAplikasiDefault,
 }) {
+  final limiter = rateLimiter ?? AuthRateLimiter();
   final r = Router()
     // --- Endpoint publik / autentikasi ---
     ..get('/status', (Request _) async {
@@ -190,6 +277,8 @@ Handler ruteCloud(
         'mode': 'cloud',
         'ok': true,
         'kantorTerdaftar': auth.kantorTerdaftar,
+        'serverVersion': serverVersion,
+        'minAppVersion': minAppVersion,
       });
     })
     ..get('/master',
@@ -197,25 +286,43 @@ Handler ruteCloud(
     ..get('/auth/status',
         (Request _) async => _json((await cloud.statusAuth()).toJson()))
     ..post('/auth/klaim-kantor', (Request q) async {
+      final ip = _ekstrakIp(q);
+      final sisa = limiter.sisaBlokir(ip, 'KANTOR');
+      if (sisa != null) return _tolakRateLimit(sisa);
       final b = await _body(q);
-      final sesi = await cloud.klaimKantor(
-        perangkatId: _reqStr(b, 'perangkatId'),
-        pin: _reqStr(b, 'pin'),
-      );
-      return _json(sesi.toJson());
+      try {
+        final sesi = await cloud.klaimKantor(
+          perangkatId: _reqStr(b, 'perangkatId'),
+          pin: _reqStr(b, 'pin'),
+        );
+        limiter.reset(ip, 'KANTOR');
+        return _json(sesi.toJson());
+      } on ApiException {
+        limiter.catatGagal(ip, 'KANTOR');
+        rethrow;
+      }
     })
     ..post('/auth/masuk', (Request q) async {
+      final ip = _ekstrakIp(q);
       final b = await _body(q);
       final peran = _parsePeran(b['peran']);
       final pemilikId =
           peran == Peran.kantor ? 'KANTOR' : _reqStr(b, 'pemilikId');
-      final sesi = await cloud.masuk(
-        peran: peran,
-        pemilikId: pemilikId,
-        perangkatId: _reqStr(b, 'perangkatId'),
-        pin: _reqStr(b, 'pin'),
-      );
-      return _json(sesi.toJson());
+      final sisa = limiter.sisaBlokir(ip, pemilikId);
+      if (sisa != null) return _tolakRateLimit(sisa);
+      try {
+        final sesi = await cloud.masuk(
+          peran: peran,
+          pemilikId: pemilikId,
+          perangkatId: _reqStr(b, 'perangkatId'),
+          pin: _reqStr(b, 'pin'),
+        );
+        limiter.reset(ip, pemilikId);
+        return _json(sesi.toJson());
+      } on ApiException {
+        limiter.catatGagal(ip, pemilikId);
+        rethrow;
+      }
     })
     ..post('/auth/keluar', (Request q) async {
       final sesi = _wajibSesi(q, cloud);
@@ -250,6 +357,8 @@ Handler ruteCloud(
         );
       }
       final res = await cloud.sinkron(syncReq);
+      // Perpanjang masa berlaku sesi secara otomatis saat sinkronisasi berhasil.
+      await cloud.perpanjangSesi(sesi.token);
       return _json(res.toJson());
     })
     // --- Endpoint CRUD Master Data (khusus Admin Kantor) ---
@@ -440,12 +549,27 @@ Handler ruteCloud(
       return _json(ringkasan.toJson());
     });
   return const Pipeline()
-      .addMiddleware(dasar(kunci: kunci, corsOrigins: corsOrigins))
+      .addMiddleware(dasar(
+        kunci: kunci,
+        corsOrigins: corsOrigins,
+        logger: logger,
+        serverVersion: serverVersion,
+        minAppVersion: minAppVersion,
+      ))
       .addHandler(r.call);
 }
 
 /// Rute untuk mode hub kecamatan (store and forward + cache sesi perangkat).
-Handler ruteHub(HubService hub, {String? kunci, List<String>? corsOrigins}) {
+Handler ruteHub(
+  HubService hub, {
+  String? kunci,
+  List<String>? corsOrigins,
+  AuthRateLimiter? rateLimiter,
+  StructuredFileLogger? logger,
+  String serverVersion = versiServerDefault,
+  String minAppVersion = minVersiAplikasiDefault,
+}) {
+  final limiter = rateLimiter ?? AuthRateLimiter();
   final r = Router()
     ..get(
         '/status',
@@ -455,23 +579,34 @@ Handler ruteHub(HubService hub, {String? kunci, List<String>? corsOrigins}) {
               'id': hub.id,
               'antrean': hub.jumlahAntrean,
               'terakhirTeruskan': hub.terakhirTeruskan?.toIso8601String(),
+              'serverVersion': serverVersion,
+              'minAppVersion': minAppVersion,
             }))
     ..get('/master',
         (Request _) async => _json((await hub.master()).toJson()))
     ..get('/auth/status',
         (Request _) async => _json((await hub.upstream.statusAuth()).toJson()))
     ..post('/auth/masuk', (Request q) async {
+      final ip = _ekstrakIp(q);
       final b = await _body(q);
       final peran = _parsePeran(b['peran']);
       final pemilikId =
           peran == Peran.kantor ? 'KANTOR' : _reqStr(b, 'pemilikId');
-      final sesi = await hub.masuk(
-        peran: peran,
-        pemilikId: pemilikId,
-        perangkatId: _reqStr(b, 'perangkatId'),
-        pin: _reqStr(b, 'pin'),
-      );
-      return _json(sesi.toJson());
+      final sisa = limiter.sisaBlokir(ip, pemilikId);
+      if (sisa != null) return _tolakRateLimit(sisa);
+      try {
+        final sesi = await hub.masuk(
+          peran: peran,
+          pemilikId: pemilikId,
+          perangkatId: _reqStr(b, 'perangkatId'),
+          pin: _reqStr(b, 'pin'),
+        );
+        limiter.reset(ip, pemilikId);
+        return _json(sesi.toJson());
+      } on ApiException {
+        limiter.catatGagal(ip, pemilikId);
+        rethrow;
+      }
     })
     ..post('/auth/keluar', (Request q) async {
       final sesi = _wajibSesiHub(q, hub);
@@ -495,7 +630,13 @@ Handler ruteHub(HubService hub, {String? kunci, List<String>? corsOrigins}) {
     ..post('/teruskan',
         (Request _) async => _json({'diteruskan': await hub.teruskan()}));
   return const Pipeline()
-      .addMiddleware(dasar(kunci: kunci, corsOrigins: corsOrigins))
+      .addMiddleware(dasar(
+        kunci: kunci,
+        corsOrigins: corsOrigins,
+        logger: logger,
+        serverVersion: serverVersion,
+        minAppVersion: minAppVersion,
+      ))
       .addHandler(r.call);
 }
 
