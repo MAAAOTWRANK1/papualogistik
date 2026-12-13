@@ -1,0 +1,12 @@
+name: papua_core
+description: Logika inti PapuaLogistik Digital (model, tarif, sinkronisasi, indikator MOV). Dipakai bersama oleh aplikasi Android dan server cloud/hub.
+version: 0.2.0
+publish_to: none
+environment:
+  sdk: ^3.8.0
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.6
+dependencies:
+  crypto: ^3.0.6
+  http: ^1.2.0

@@ -1,0 +1,16 @@
+name: papualogistik_server
+description: Server cloud dan hub kecamatan PapuaLogistik Digital (REST API, store and forward, persisten di disk).
+version: 0.2.0
+publish_to: none
+environment:
+  sdk: ^3.8.0
+dependencies:
+  args: ^2.5.0
+  papua_core:
+    path: ../papua_core
+  shelf: ^1.4.1
+  shelf_router: ^1.1.4
+dev_dependencies:
+  http: ^1.2.0
+  lints: ^6.0.0
+  test: ^1.25.6

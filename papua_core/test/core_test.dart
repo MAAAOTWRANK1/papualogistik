@@ -1,0 +1,390 @@
+import 'package:papua_core/papua_core.dart';
+import 'package:test/test.dart';
+
+void main() {
+  final now = DateTime(2027, 9, 20, 10);
+  late CloudService cloud;
+  final barang = {for (final b in barangContoh) b.id: b};
+  final kampung = {for (final k in kampungContoh) k.id: k};
+
+  setUp(() {
+    cloud = CloudService(buatDataContoh(now, denganRiwayat: false),
+        clock: () => now);
+  });
+
+  Transaksi setor(String id,
+      {int? tarif, int? hargaKopi, String warga = 'W-AG01-0001'}) {
+    final items = [ItemTransaksi('kopi', 3.5, hargaKopi ?? 55000)];
+    final w = cloud.state.warga[warga];
+    final k = kampung[w?.kampungId ?? 'K01']!;
+    return Transaksi(
+      id: id,
+      jenis: JenisTransaksi.setor,
+      agenId: 'AG01',
+      kampungId: k.id,
+      wargaId: warga,
+      items: items,
+      tarifVersi: 1,
+      tarif: tarif ?? cloud.state.tarifAktif.hitung(items, barang, k).total,
+      dibuat: now.subtract(const Duration(hours: 3)),
+    );
+  }
+
+  SyncRequest req(List<CatatanSinkron> c,
+          {Peran peran = Peran.agen, String pemilik = 'AG01'}) =>
+      SyncRequest(
+          perangkatId: 'HP-$pemilik',
+          peran: peran,
+          pemilikId: pemilik,
+          catatan: c,
+          waktuPerangkat: now);
+
+  CatatanSinkron cat(Transaksi t) => CatatanSinkron(t.id, 'transaksi', t.toJson());
+
+  test('formula tarif: biaya tetap + kg dibulatkan ke atas x tarif zona', () {
+    final r = cloud.state.tarifAktif
+        .hitung([ItemTransaksi('kopi', 3.5, 55000)], barang, kampung['K02']!);
+    expect(r.beratDitagih, 4);
+    expect(r.total, 2000 + 4 * 5000);
+    expect(r.penjelasan, contains('zona 3'));
+  });
+
+  test('kiriman ulang dengan ID sama tidak menjadi data ganda', () async {
+    final t = setor('AG01-00001-202709200700');
+    final r1 = await cloud.sinkron(req([cat(t)]));
+    final r2 = await cloud.sinkron(req([cat(t)]));
+    expect(r1.diterima, [t.id]);
+    expect(r2.duplikat, [t.id]);
+    expect(cloud.state.transaksi.length, 1);
+  });
+
+  test('tarif atau harga yang dimanipulasi di perangkat ditolak cloud', () async {
+    final rTarif = await cloud.sinkron(req([cat(setor('X1', tarif: 100))]));
+    expect(rTarif.ditolak.keys, ['X1']);
+    final rHarga =
+        await cloud.sinkron(req([cat(setor('X1B', hargaKopi: 999999))]));
+    expect(rHarga.ditolak.keys, ['X1B']);
+    expect(cloud.state.transaksi, isEmpty);
+  });
+
+  test('field server (dibayar/batchId/status) dari klien diabaikan cloud',
+      () async {
+    final palsu = setor('X-SAN').copyWith(
+      status: StatusTransaksi.dibatalkan,
+      batchId: 'B-PALSU',
+      dibayar: now,
+    );
+    final r = await cloud.sinkron(req([cat(palsu)]));
+    expect(r.diterima, ['X-SAN']);
+    final tersimpan = cloud.state.transaksi['X-SAN']!;
+    expect(tersimpan.status, StatusTransaksi.valid);
+    expect(tersimpan.batchId, isNull);
+    expect(tersimpan.dibayar, isNull);
+  });
+
+  test('ID amplop tidak cocok ID payload ditolak (anti timpa warga)', () async {
+    final w = Warga(
+        id: 'W-AG01-0001',
+        nama: 'Nama Palsu',
+        kampungId: 'K01',
+        agenId: 'AG01',
+        dibuat: now);
+    final r = await cloud
+        .sinkron(req([CatatanSinkron('AMPLOP-BEDA', 'warga', w.toJson())]));
+    expect(r.ditolak.keys, ['AMPLOP-BEDA']);
+    expect(cloud.state.warga['W-AG01-0001']!.nama, isNot('Nama Palsu'));
+  });
+
+  test('konfirmasi toko sebelum agen sinkron masuk tunda (bukan ditolak permanen)',
+      () async {
+    final kf = Konfirmasi(
+        id: 'KF-TK01-KR99',
+        kirimanId: 'KR99',
+        tokoId: 'TK01',
+        sesuaiStandar: true,
+        dipindai: now);
+    final r1 = await cloud.sinkron(
+        req([CatatanSinkron(kf.id, 'konfirmasi', kf.toJson())],
+            peran: Peran.toko, pemilik: 'TK01'));
+    expect(r1.tunda.keys, ['KF-TK01-KR99']);
+    expect(r1.ditolak, isEmpty);
+  });
+
+  test('HubService tidak kehilangan data saat sinkron & teruskan tumpang tindih',
+      () async {
+    final hub = HubService('HUB-KURIMA', cloud, clock: () => now);
+    final t1 = setor('X-HUB-1');
+    final t2 = setor('X-HUB-2');
+    await hub.sinkron(req([cat(t1)]));
+    final jsonDisk = hub.toJson();
+    final hubPulih = HubService.fromJson(jsonDisk, cloud, clock: () => now);
+    expect(hubPulih.jumlahAntrean, 1);
+    await hubPulih.sinkron(req([cat(t2)]));
+    expect(await hubPulih.teruskan(), 2);
+    expect(cloud.state.transaksi.keys, containsAll(['X-HUB-1', 'X-HUB-2']));
+  });
+
+  test('dashboard aman saat biayaPerTransaksiAwal = 0 dan audit batas negatif',
+      () async {
+    final s = buatStateProduksi(now);
+    final c = CloudService(s, clock: () => now);
+    expect(c.state.warga, isEmpty);
+    expect(c.state.transaksi, isEmpty);
+    final d = await c.dashboard();
+    expect(d.toJson(), isA<Map<String, Object?>>());
+    expect((await c.audit(batas: -5)), isNotEmpty);
+    await expectLater(
+      c.simpanInput(
+          const InputMutu(
+              gudangKeluar: {},
+              transaksiDiLuarSistem: 0,
+              biayaOperasional: 1000,
+              biayaPerTransaksiAwal: 0),
+          'Mutu'),
+      throwsA(isA<ApiException>()),
+    );
+  });
+
+  test('batch bayar harian: buat, setujui, bayar; satu batch per hari',
+      () async {
+    await cloud.sinkron(req([cat(setor('X5'))]));
+    final b = await cloud.buatBatch('Keuangan');
+    expect(b.transaksiIds, ['X5']);
+    expect(() => cloud.bayarBatch(b.id, 'Keuangan'),
+        throwsA(isA<ApiException>()));
+    await cloud.setujuiBatch(b.id, 'Kepala Keuangan');
+    await cloud.bayarBatch(b.id, 'Keuangan');
+    expect(cloud.state.transaksi['X5']!.dibayar, now);
+    expect(() => cloud.buatBatch('Keuangan'), throwsA(isA<ApiException>()));
+  });
+
+  test('data contoh menghasilkan indikator MOV yang masuk akal', () async {
+    final c = CloudService(buatDataContoh(now), clock: () => now);
+    final d = await c.dashboard();
+    final m = {for (final i in d.mov) i.kode: i.nilai!};
+    expect(m['M1'], inInclusiveRange(2, 9));
+    expect(m['M2'], inInclusiveRange(4, 8));
+    expect(m['M3'], inInclusiveRange(3, 20));
+    expect(m['M4'], inInclusiveRange(60, 72));
+    expect(m['M5'], inInclusiveRange(100, 115));
+    expect(d.menungguBayar, greaterThan(0));
+    final harga = await c.laporanHarga();
+    expect(harga.every((h) => h.jumlahWarga >= 3), isTrue);
+  });
+
+  test('autentikasi PIN PBKDF2, klaim Kantor perdana, dan validasi sesi perangkat',
+      () async {
+    final c = CloudService(buatStateProduksi(now), clock: () => now);
+    expect((await c.statusAuth()).kantorTerdaftar, isFalse);
+
+    // Klaim Kantor pertama kali
+    final sesiKantor =
+        await c.klaimKantor(perangkatId: 'HP-KANTOR-1', pin: '246810');
+    expect(sesiKantor.peran, Peran.kantor);
+    expect((await c.statusAuth()).kantorTerdaftar, isTrue);
+
+    // Klaim kedua ditolak (409)
+    await expectLater(
+      c.klaimKantor(perangkatId: 'HP-LAIN', pin: '999999'),
+      throwsA(isA<ApiException>()),
+    );
+
+    // Kantor mengatur PIN untuk agen AG01
+    await c.aturPinPerangkat(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      pinBaru: '135790',
+      oleh: 'Admin Kantor',
+    );
+
+    // PIN salah ditolak
+    await expectLater(
+      c.masuk(
+        peran: Peran.agen,
+        pemilikId: 'AG01',
+        perangkatId: 'HP-AG01',
+        pin: '000000',
+      ),
+      throwsA(isA<ApiException>()),
+    );
+
+    // PIN benar menghasilkan sesi yang terikat ke perangkatId
+    final sesiAgen = await c.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP-AG01',
+      pin: '135790',
+    );
+    expect(c.validasiSesi(sesiAgen.token, 'HP-AG01'), isNotNull);
+    expect(c.validasiSesi(sesiAgen.token, 'HP-PALSU'), isNull);
+
+    // Ganti PIN mencabut sesi lama agen
+    await c.aturPinPerangkat(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      pinBaru: '654321',
+      oleh: 'Admin Kantor',
+    );
+    expect(c.validasiSesi(sesiAgen.token, 'HP-AG01'), isNull);
+  });
+
+  test('CRUD master data kampung, barang, agen, dan toko tervalidasi', () async {
+    final k = await cloud.simpanKampung(
+      const Kampung('K07', 'Wamena Kota', 'Wamena', 1),
+      'Admin Kantor',
+    );
+    expect(cloud.state.kampung.any((x) => x.id == k.id), isTrue);
+
+    final b = await cloud.simpanBarang(
+      const Barang('madu', 'Madu Hutan', 'botol', 0.5, 120000, JenisBarang.setor),
+      'Admin Kantor',
+    );
+    expect(cloud.state.barang.any((x) => x.id == b.id && x.harga == 120000),
+        isTrue);
+
+    final a = await cloud.simpanAgen(
+      const Agen('AG04', 'Daud Wetipo', ['K07']),
+      'Admin Kantor',
+    );
+    expect(cloud.state.agen.any((x) => x.id == a.id), isTrue);
+
+    final t = await cloud.simpanToko(
+      const Toko('TK04', 'Kios Baliem', 'K07'),
+      'Admin Kantor',
+    );
+    expect(cloud.state.toko.any((x) => x.id == t.id), isTrue);
+
+    // Agen dengan kampung tak dikenal ditolak
+    await expectLater(
+      cloud.simpanAgen(const Agen('AG99', 'Salah', ['K99']), 'Admin Kantor'),
+      throwsA(isA<ApiException>()),
+    );
+  });
+
+  test('soft-delete master: nonaktifkan agen cabut sesi & blokir transaksi baru',
+      () async {
+    final sesiAgen = await cloud.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP-AG01',
+      pin: pinDemoDefault,
+    );
+    expect(cloud.validasiSesi(sesiAgen.token, 'HP-AG01'), isNotNull);
+
+    // Nonaktifkan agen AG01
+    final agenLama = cloud.state.agen.firstWhere((a) => a.id == 'AG01');
+    await cloud.simpanAgen(agenLama.copyWith(aktif: false), 'Admin Kantor');
+
+    // Sesi aktif langsung dicabut dan login ulang ditolak
+    expect(cloud.validasiSesi(sesiAgen.token, 'HP-AG01'), isNull);
+    await expectLater(
+      cloud.masuk(
+        peran: Peran.agen,
+        pemilikId: 'AG01',
+        perangkatId: 'HP-AG01',
+        pin: pinDemoDefault,
+      ),
+      throwsA(isA<ApiException>()),
+    );
+
+    // Aktifkan kembali agen, nonaktifkan barang kopi -> transaksi baru ditolak
+    await cloud.simpanAgen(agenLama.copyWith(aktif: true), 'Admin Kantor');
+    final kopi = cloud.state.barang.firstWhere((b) => b.id == 'kopi');
+    await cloud.simpanBarang(kopi.copyWith(aktif: false), 'Admin Kantor');
+    final res = await cloud.sinkron(req([cat(setor('X-NONAKTIF'))]));
+    expect(res.ditolak.keys, ['X-NONAKTIF']);
+    expect((await cloud.master()).barangAktif.any((b) => b.id == 'kopi'),
+        isFalse);
+    expect((await cloud.master()).barangById['kopi']?.nama, 'Kopi biji');
+  });
+
+  test('ekspor CSV aman dari formula injection dan mencakup semua jenis laporan',
+      () async {
+    expect(sanitasiSelCsv('=CMD()'), "'=CMD()");
+    expect(sanitasiSelCsv('+1+1'), "'+1+1");
+    expect(sanitasiSelCsv('@SUM(A1)'), "'@SUM(A1)");
+    expect(sanitasiSelCsv('-FORMULA'), "'-FORMULA");
+    expect(sanitasiSelCsv('-15000'), '-15000');
+    expect(sanitasiSelCsv('Kopi, "Baliem"'), '"Kopi, ""Baliem"""');
+
+    await cloud.sinkron(req([cat(setor('X-CSV-1'))]));
+    await cloud.buatBatch('Keuangan');
+
+    final csvTx = await cloud.eksporCsv(JenisLaporan.transaksi);
+    final csvBayar = await cloud.eksporCsv(JenisLaporan.pembayaran);
+    final csvMov = await cloud.eksporCsv(JenisLaporan.mov);
+    final csvAudit = await cloud.eksporCsv(JenisLaporan.audit);
+
+    expect(csvTx, contains('ID Transaksi'));
+    expect(csvTx, contains('X-CSV-1'));
+    expect(csvBayar, contains('ID Batch'));
+    expect(csvMov, contains('M1'));
+    expect(csvAudit, contains('BATCH DIBUAT'));
+  });
+
+  test('backup & restore ber-checksum SHA-256 menolak data rusak & tanpa token sesi',
+      () async {
+    final sesiKantor = await cloud.masuk(
+      peran: Peran.kantor,
+      pemilikId: 'KANTOR',
+      perangkatId: 'HP-KANTOR',
+      pin: pinDemoDefault,
+    );
+    await cloud.sinkron(req([cat(setor('X-BAK-1'))]));
+
+    final snap = await cloud.buatBackup('Admin Kantor');
+    expect(snap.checksumValid, isTrue);
+    expect(snap.ringkasan.transaksi, 1);
+    // Token sesi aktif tidak boleh ikut tertulis di berkas backup
+    expect(snap.data['sesi'], isEmpty);
+
+    // Tambah transaksi baru setelah backup, lalu pulihkan ke kondisi backup
+    await cloud.sinkron(req([cat(setor('X-BAK-2'))]));
+    expect(cloud.state.transaksi.length, 2);
+
+    final ringkasan = await cloud.pulihkanBackup(
+      snap,
+      'Admin Kantor',
+      pertahankanTokenSesi: sesiKantor.token,
+    );
+    expect(ringkasan.transaksi, 1);
+    expect(cloud.state.transaksi.containsKey('X-BAK-1'), isTrue);
+    expect(cloud.state.transaksi.containsKey('X-BAK-2'), isFalse);
+    // Sesi Admin Kantor tetap hidup pasca restore
+    expect(cloud.validasiSesi(sesiKantor.token, 'HP-KANTOR'), isNotNull);
+
+    // Backup yang dimodifikasi tanpa checksum cocok harus ditolak
+    final palsu = BackupSnapshot(
+      versiSkema: snap.versiSkema,
+      dibuatPada: snap.dibuatPada,
+      dibuatOleh: snap.dibuatOleh,
+      checksumSha256: '0' * 64,
+      ringkasan: snap.ringkasan,
+      data: snap.data,
+    );
+    await expectLater(
+      cloud.pulihkanBackup(palsu, 'Admin Kantor'),
+      throwsA(isA<ApiException>()),
+    );
+  });
+
+  test('StrukThermal 58mm menghasilkan teks rapi dan payload biner ESC/POS + QR',
+      () async {
+    final t = setor('AG01-00077-ESC');
+    final m = await cloud.master();
+    final teks =
+        StrukThermal.formatTeks58mm(t, m, namaPenerima: 'Mama Yuliana');
+    expect(teks, contains('KOPERASI PAPUALOGISTIK'));
+    expect(teks, contains('AG01-00077-ESC'));
+    expect(teks, contains('Mama Yuliana'));
+    expect(teks, contains('3,5 kg'));
+    expect(teks, contains(t.kodeQr));
+
+    final bytes =
+        StrukThermal.buatBytesEscPos(t, m, namaPenerima: 'Mama Yuliana');
+    // Diawali ESC @ (0x1B 0x40) dan diakhiri GS V B 0 (cut)
+    expect(bytes.sublist(0, 2), [0x1B, 0x40]);
+    expect(bytes.sublist(bytes.length - 4), [0x1D, 0x56, 0x42, 0x00]);
+    expect(bytes.length, greaterThan(120));
+  });
+}

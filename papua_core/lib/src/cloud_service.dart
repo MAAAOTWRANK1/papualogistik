@@ -1,0 +1,1494 @@
+import 'api.dart';
+import 'auth.dart';
+import 'ekspor.dart';
+import 'format.dart';
+import 'models.dart';
+import 'tarif.dart';
+
+/// Semua data resmi di cloud. Bisa disimpan sebagai JSON.
+class CloudState {
+  List<Kampung> kampung;
+  List<Barang> barang;
+  List<Agen> agen;
+  List<Toko> toko;
+  List<TarifVersi> tarif;
+  final Map<String, Warga> warga;
+  final Map<String, Transaksi> transaksi;
+
+  /// Kunci: id kiriman.
+  final Map<String, Konfirmasi> konfirmasi;
+  final List<BatchPembayaran> batch;
+  final List<LogAudit> audit;
+
+  /// ID semua catatan sinkron yang pernah diproses (anti-duplikat).
+  final Set<String> diproses;
+  InputMutu input;
+
+  /// Hash PIN PBKDF2-HMAC-SHA256 per peran/pemilik (tidak pernah plaintext).
+  final Map<String, String> pinHash;
+
+  /// Sesi perangkat aktif (kunci: token sesi 256-bit).
+  final Map<String, SesiPerangkat> sesi;
+
+  CloudState({
+    required this.kampung,
+    required this.barang,
+    required this.agen,
+    required this.toko,
+    required this.tarif,
+    required this.input,
+    Map<String, Warga>? warga,
+    Map<String, Transaksi>? transaksi,
+    Map<String, Konfirmasi>? konfirmasi,
+    List<BatchPembayaran>? batch,
+    List<LogAudit>? audit,
+    Set<String>? diproses,
+    Map<String, String>? pinHash,
+    Map<String, SesiPerangkat>? sesi,
+  })  : warga = warga ?? {},
+        transaksi = transaksi ?? {},
+        konfirmasi = konfirmasi ?? {},
+        batch = batch ?? [],
+        audit = audit ?? [],
+        diproses = diproses ?? {},
+        pinHash = pinHash ?? {},
+        sesi = sesi ?? {};
+
+  TarifVersi get tarifAktif => tarif.last;
+
+  Map<String, Object?> toJson() => {
+        'kampung': kampung.map((e) => e.toJson()).toList(),
+        'barang': barang.map((e) => e.toJson()).toList(),
+        'agen': agen.map((e) => e.toJson()).toList(),
+        'toko': toko.map((e) => e.toJson()).toList(),
+        'tarif': tarif.map((e) => e.toJson()).toList(),
+        'warga': warga.values.map((e) => e.toJson()).toList(),
+        'transaksi': transaksi.values.map((e) => e.toJson()).toList(),
+        'konfirmasi': konfirmasi.values.map((e) => e.toJson()).toList(),
+        'batch': batch.map((e) => e.toJson()).toList(),
+        'audit': audit.map((e) => e.toJson()).toList(),
+        'diproses': diproses.toList(),
+        'input': input.toJson(),
+        'pinHash': pinHash,
+        'sesi': sesi.values.map((e) => e.toJson()).toList(),
+      };
+
+  factory CloudState.fromJson(Map<String, Object?> j) {
+    List<Map<String, Object?>> l(String k) => (j[k] as List? ?? const [])
+        .map((e) => (e as Map).cast<String, Object?>())
+        .toList();
+    final rawPin = j['pinHash'];
+    final pinMap = <String, String>{};
+    if (rawPin is Map) {
+      for (final e in rawPin.entries) {
+        if (e.value is String) pinMap['${e.key}'] = e.value as String;
+      }
+    }
+    return CloudState(
+      kampung: l('kampung').map(Kampung.fromJson).toList(),
+      barang: l('barang').map(Barang.fromJson).toList(),
+      agen: l('agen').map(Agen.fromJson).toList(),
+      toko: l('toko').map(Toko.fromJson).toList(),
+      tarif: l('tarif').map(TarifVersi.fromJson).toList(),
+      warga: {for (final w in l('warga').map(Warga.fromJson)) w.id: w},
+      transaksi: {
+        for (final t in l('transaksi').map(Transaksi.fromJson)) t.id: t
+      },
+      konfirmasi: {
+        for (final k in l('konfirmasi').map(Konfirmasi.fromJson)) k.kirimanId: k
+      },
+      batch: l('batch').map(BatchPembayaran.fromJson).toList(),
+      audit: l('audit').map(LogAudit.fromJson).toList(),
+      diproses: (j['diproses'] as List? ?? const []).cast<String>().toSet(),
+      input: InputMutu.fromJson((j['input'] as Map).cast()),
+      pinHash: pinMap,
+      sesi: {
+        for (final s in l('sesi').map(SesiPerangkat.fromJson)) s.token: s
+      },
+    );
+  }
+}
+
+/// Batas hari kiriman dianggap terlambat (tidak memenuhi standar).
+const batasHariKirim = 3;
+
+/// Toleransi selisih jam perangkat ke masa depan (anti clock-skew ekstrem).
+const _toleransiJamMasaDepan = Duration(hours: 24);
+
+class _HasilProses {
+  final String? alasan;
+  final bool sementara;
+  const _HasilProses.terima()
+      : alasan = null,
+        sementara = false;
+  const _HasilProses.tolak(this.alasan) : sementara = false;
+  const _HasilProses.tunda(this.alasan) : sementara = true;
+}
+
+/// Layanan cloud: sumber data resmi, validasi ketat, audit trail, batch bayar,
+/// dan perhitungan indikator MOV.
+class CloudService implements CloudApi {
+  final CloudState state;
+  final DateTime Function() clock;
+
+  /// Dipanggil setelah setiap perubahan data.
+  final void Function()? onChanged;
+
+  /// Jumlah catatan yang masih tertahan di hub (diisi oleh hub demo).
+  int Function()? antreanHub;
+
+  /// Hash PIN Kantor opsional dari environment (`PLG_PIN_KANTOR` / `--pin-kantor`).
+  final String? _pinKantorEnvHash;
+
+  CloudService(
+    this.state, {
+    DateTime Function()? clock,
+    this.onChanged,
+    String? pinKantorEnv,
+  })  : clock = clock ?? DateTime.now,
+        _pinKantorEnvHash =
+            (pinKantorEnv != null && pinKantorEnv.trim().isNotEmpty)
+                ? hashPin(pinKantorEnv.trim())
+                : null;
+
+  void _log(String siapa, String aksi, String detail, [String? perangkat]) =>
+      state.audit.add(LogAudit(clock(), siapa, aksi, detail, perangkat));
+
+  void _changed() => onChanged?.call();
+
+  MasterData _master() => MasterData(
+        kampung: state.kampung,
+        barang: state.barang,
+        agen: state.agen,
+        toko: state.toko,
+        tarif: state.tarifAktif,
+      );
+
+  @override
+  Future<MasterData> master() async => _master();
+
+  // ---------------------------------------------------------------- auth & PIN
+
+  bool get _kantorSudahPunyaPin =>
+      _pinKantorEnvHash != null ||
+      state.pinHash.containsKey(kunciPinPeran(Peran.kantor, 'KANTOR'));
+
+  @override
+  Future<StatusAuth> statusAuth() async => StatusAuth(
+        kantorTerdaftar: _kantorSudahPunyaPin,
+        pinAktif: {
+          for (final k in state.pinHash.keys) k: true,
+          if (_pinKantorEnvHash != null)
+            kunciPinPeran(Peran.kantor, 'KANTOR'): true,
+        },
+      );
+
+  @override
+  Future<SesiPerangkat> klaimKantor({
+    required String perangkatId,
+    required String pin,
+  }) async {
+    if (_kantorSudahPunyaPin) {
+      throw const ApiException(
+        'PIN Admin Kantor sudah terdaftar. Gunakan PIN yang ada untuk masuk.',
+        statusCode: 409,
+      );
+    }
+    final devId = perangkatId.trim();
+    if (devId.isEmpty) {
+      throw const ApiException('ID perangkat wajib diisi');
+    }
+    validasiFormatPin(pin);
+    state.pinHash[kunciPinPeran(Peran.kantor, 'KANTOR')] = hashPin(pin);
+    final sesi = SesiPerangkat(
+      token: buatTokenSesi(),
+      peran: Peran.kantor,
+      pemilikId: 'KANTOR',
+      perangkatId: devId,
+      dibuat: clock(),
+    );
+    state.sesi[sesi.token] = sesi;
+    _log('KANTOR', 'KLAIM KANTOR', 'PIN Admin Kantor pertama berhasil dibuat',
+        devId);
+    _changed();
+    return sesi;
+  }
+
+  @override
+  Future<SesiPerangkat> masuk({
+    required Peran peran,
+    required String pemilikId,
+    required String perangkatId,
+    required String pin,
+  }) async {
+    final devId = perangkatId.trim();
+    if (devId.isEmpty) {
+      throw const ApiException('ID perangkat wajib diisi');
+    }
+    validasiFormatPin(pin);
+    final idPemilik = peran == Peran.kantor ? 'KANTOR' : pemilikId.trim();
+    if (peran == Peran.agen) {
+      final agen = state.agen.where((a) => a.id == idPemilik).firstOrNull;
+      if (agen == null) {
+        throw ApiException('Agen $idPemilik tidak terdaftar', statusCode: 404);
+      }
+      if (!agen.aktif) {
+        throw ApiException(
+          'Akun agen $idPemilik sedang dinonaktifkan oleh Admin Kantor',
+          statusCode: 403,
+        );
+      }
+    }
+    if (peran == Peran.toko) {
+      final toko = state.toko.where((t) => t.id == idPemilik).firstOrNull;
+      if (toko == null) {
+        throw ApiException('Toko $idPemilik tidak terdaftar', statusCode: 404);
+      }
+      if (!toko.aktif) {
+        throw ApiException(
+          'Akun toko $idPemilik sedang dinonaktifkan oleh Admin Kantor',
+          statusCode: 403,
+        );
+      }
+    }
+    final kunci = kunciPinPeran(peran, idPemilik);
+    final tersimpan = state.pinHash[kunci] ??
+        (peran == Peran.kantor ? _pinKantorEnvHash : null);
+    if (tersimpan == null) {
+      throw ApiException(
+        peran == Peran.kantor
+            ? 'PIN Admin Kantor belum dibuat. Lakukan pengaturan awal Kantor.'
+            : 'PIN untuk ${peran.name} $idPemilik belum diatur oleh Admin Kantor.',
+        statusCode: 403,
+      );
+    }
+    if (!verifikasiPin(pin, tersimpan)) {
+      _log(idPemilik, 'LOGIN GAGAL', 'Percobaan PIN salah (${peran.name})',
+          devId);
+      _changed();
+      throw const ApiException('PIN salah. Periksa kembali PIN perangkat Anda.',
+          statusCode: 401);
+    }
+    final sesi = SesiPerangkat(
+      token: buatTokenSesi(),
+      peran: peran,
+      pemilikId: idPemilik,
+      perangkatId: devId,
+      dibuat: clock(),
+    );
+    state.sesi[sesi.token] = sesi;
+    _log(idPemilik, 'MASUK PERANGKAT', 'Sesi ${peran.name} aktif', devId);
+    _changed();
+    return sesi;
+  }
+
+  /// Memvalidasi token Bearer + header `X-Perangkat-Id` pada setiap request.
+  SesiPerangkat? validasiSesi(String? token, String? perangkatId) {
+    if (token == null ||
+        token.isEmpty ||
+        perangkatId == null ||
+        perangkatId.trim().isEmpty) {
+      return null;
+    }
+    final devId = perangkatId.trim();
+    for (final entry in state.sesi.entries) {
+      if (samaKonstan(entry.key, token)) {
+        final s = entry.value;
+        if (!samaKonstan(s.perangkatId, devId)) return null;
+        if (s.peran == Peran.agen) {
+          final a = state.agen.where((x) => x.id == s.pemilikId).firstOrNull;
+          if (a == null || !a.aktif) return null;
+        } else if (s.peran == Peran.toko) {
+          final t = state.toko.where((x) => x.id == s.pemilikId).firstOrNull;
+          if (t == null || !t.aktif) return null;
+        }
+        return s;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<void> keluarSesi(String token) async {
+    final removed = state.sesi.remove(token);
+    if (removed != null) {
+      _log(removed.pemilikId, 'KELUAR PERANGKAT',
+          'Sesi ${removed.peran.name} diakhiri', removed.perangkatId);
+      _changed();
+    }
+  }
+
+  @override
+  Future<void> aturPinPerangkat({
+    required Peran peran,
+    required String pemilikId,
+    required String pinBaru,
+    required String oleh,
+    String? kecualiToken,
+  }) async {
+    validasiFormatPin(pinBaru);
+    final idPemilik = peran == Peran.kantor ? 'KANTOR' : pemilikId.trim();
+    if (peran == Peran.agen && !state.agen.any((a) => a.id == idPemilik)) {
+      throw ApiException('Agen $idPemilik tidak terdaftar', statusCode: 404);
+    }
+    if (peran == Peran.toko && !state.toko.any((t) => t.id == idPemilik)) {
+      throw ApiException('Toko $idPemilik tidak terdaftar', statusCode: 404);
+    }
+    state.pinHash[kunciPinPeran(peran, idPemilik)] = hashPin(pinBaru);
+    // Cabut sesi lama perangkat terkait agar perangkat tak berizin tidak bisa lanjut sinkron.
+    state.sesi.removeWhere((token, s) =>
+        s.peran == peran &&
+        s.pemilikId == idPemilik &&
+        token != kecualiToken);
+    _log(oleh, 'ATUR PIN', 'PIN ${peran.name} $idPemilik diperbarui');
+    _changed();
+  }
+
+  // ---------------------------------------------------------------- master CRUD
+
+  static final _polaId = RegExp(r'^[A-Za-z0-9_-]{2,24}$');
+
+  void _validasiId(String id, String label) {
+    if (!_polaId.hasMatch(id)) {
+      throw ApiException(
+          'ID $label harus 2-24 karakter (huruf, angka, "-" atau "_")');
+    }
+  }
+
+  @override
+  Future<Kampung> simpanKampung(Kampung kampung, String oleh) async {
+    final id = kampung.id.trim();
+    final nama = kampung.nama.trim();
+    final distrik = kampung.distrik.trim();
+    _validasiId(id, 'kampung');
+    if (nama.length < 2 || distrik.length < 2) {
+      throw const ApiException('Nama kampung dan distrik minimal 2 karakter');
+    }
+    if (kampung.zona < 1 || kampung.zona > 3) {
+      throw const ApiException('Zona tarif harus bernilai 1, 2, atau 3');
+    }
+    final bersih =
+        Kampung(id, nama, distrik, kampung.zona, aktif: kampung.aktif);
+    final idx = state.kampung.indexWhere((k) => k.id == id);
+    final sebelumnya = idx >= 0 ? state.kampung[idx] : null;
+    final aksi = sebelumnya == null
+        ? 'TAMBAH KAMPUNG'
+        : (sebelumnya.aktif != bersih.aktif
+            ? (bersih.aktif ? 'AKTIFKAN KAMPUNG' : 'NONAKTIFKAN KAMPUNG')
+            : 'UBAH KAMPUNG');
+    if (idx >= 0) {
+      state.kampung[idx] = bersih;
+    } else {
+      state.kampung.add(bersih);
+    }
+    _log(oleh, aksi,
+        '$id ($nama, Distrik $distrik, Zona ${bersih.zona}, ${bersih.aktif ? 'aktif' : 'non-aktif'})');
+    _changed();
+    return bersih;
+  }
+
+  @override
+  Future<Barang> simpanBarang(Barang barang, String oleh) async {
+    final id = barang.id.trim();
+    final nama = barang.nama.trim();
+    final satuan = barang.satuan.trim();
+    _validasiId(id, 'barang');
+    if (nama.length < 2 || satuan.isEmpty) {
+      throw const ApiException('Nama dan satuan barang wajib diisi');
+    }
+    if (!barang.kgPerSatuan.isFinite || barang.kgPerSatuan <= 0) {
+      throw const ApiException('Berat kg per satuan harus lebih dari 0');
+    }
+    if (barang.harga <= 0) {
+      throw const ApiException('Harga barang harus lebih dari 0');
+    }
+    final bersih = Barang(
+      id,
+      nama,
+      satuan,
+      barang.kgPerSatuan,
+      barang.harga,
+      barang.jenis,
+      aktif: barang.aktif,
+    );
+    final idx = state.barang.indexWhere((b) => b.id == id);
+    final sebelumnya = idx >= 0 ? state.barang[idx] : null;
+    final aksi = sebelumnya == null
+        ? 'TAMBAH BARANG'
+        : (sebelumnya.aktif != bersih.aktif
+            ? (bersih.aktif ? 'AKTIFKAN BARANG' : 'NONAKTIFKAN BARANG')
+            : 'UBAH BARANG');
+    if (idx >= 0) {
+      state.barang[idx] = bersih;
+    } else {
+      state.barang.add(bersih);
+    }
+    _log(
+        oleh,
+        aksi,
+        '$id ($nama, ${bersih.jenis.name}, ${rupiah(bersih.harga)}/${bersih.satuan}, '
+        '${bersih.aktif ? 'aktif' : 'non-aktif'})');
+    _changed();
+    return bersih;
+  }
+
+  @override
+  Future<Agen> simpanAgen(Agen agen, String oleh) async {
+    final id = agen.id.trim();
+    final nama = agen.nama.trim();
+    _validasiId(id, 'agen');
+    if (nama.length < 2) {
+      throw const ApiException('Nama agen minimal 2 karakter');
+    }
+    final wilayah = agen.kampungIds.map((e) => e.trim()).toSet().toList();
+    if (wilayah.isEmpty) {
+      throw const ApiException('Agen wajib memiliki minimal 1 kampung dampingan');
+    }
+    final validKampung = state.kampung.map((k) => k.id).toSet();
+    for (final kId in wilayah) {
+      if (!validKampung.contains(kId)) {
+        throw ApiException('Kampung $kId tidak ditemukan di master kampung');
+      }
+    }
+    final bersih = Agen(id, nama, wilayah, aktif: agen.aktif);
+    final idx = state.agen.indexWhere((a) => a.id == id);
+    final sebelumnya = idx >= 0 ? state.agen[idx] : null;
+    final aksi = sebelumnya == null
+        ? 'TAMBAH AGEN'
+        : (sebelumnya.aktif != bersih.aktif
+            ? (bersih.aktif ? 'AKTIFKAN AGEN' : 'NONAKTIFKAN AGEN')
+            : 'UBAH AGEN');
+    if (idx >= 0) {
+      state.agen[idx] = bersih;
+    } else {
+      state.agen.add(bersih);
+    }
+    if (!bersih.aktif) {
+      // Cabut semua sesi aktif agen agar perangkat segera terkunci.
+      state.sesi
+          .removeWhere((_, s) => s.peran == Peran.agen && s.pemilikId == id);
+    }
+    _log(oleh, aksi,
+        '$id ($nama, wilayah: ${wilayah.join(', ')}, ${bersih.aktif ? 'aktif' : 'non-aktif'})');
+    _changed();
+    return bersih;
+  }
+
+  @override
+  Future<Toko> simpanToko(Toko toko, String oleh) async {
+    final id = toko.id.trim();
+    final nama = toko.nama.trim();
+    final kampungId = toko.kampungId.trim();
+    _validasiId(id, 'toko');
+    if (nama.length < 2) {
+      throw const ApiException('Nama toko minimal 2 karakter');
+    }
+    if (!state.kampung.any((k) => k.id == kampungId)) {
+      throw ApiException('Kampung $kampungId tidak ditemukan di master kampung');
+    }
+    final bersih = Toko(id, nama, kampungId, aktif: toko.aktif);
+    final idx = state.toko.indexWhere((t) => t.id == id);
+    final sebelumnya = idx >= 0 ? state.toko[idx] : null;
+    final aksi = sebelumnya == null
+        ? 'TAMBAH TOKO'
+        : (sebelumnya.aktif != bersih.aktif
+            ? (bersih.aktif ? 'AKTIFKAN TOKO' : 'NONAKTIFKAN TOKO')
+            : 'UBAH TOKO');
+    if (idx >= 0) {
+      state.toko[idx] = bersih;
+    } else {
+      state.toko.add(bersih);
+    }
+    if (!bersih.aktif) {
+      // Cabut semua sesi aktif toko agar perangkat segera terkunci.
+      state.sesi
+          .removeWhere((_, s) => s.peran == Peran.toko && s.pemilikId == id);
+    }
+    _log(oleh, aksi,
+        '$id ($nama, kampung: $kampungId, ${bersih.aktif ? 'aktif' : 'non-aktif'})');
+    _changed();
+    return bersih;
+  }
+
+  // ---------------------------------------------------------------- sinkron
+
+  @override
+  Future<SyncResponse> sinkron(SyncRequest req) async {
+    final diterima = <String>[];
+    final duplikat = <String>[];
+    final ditolak = <String, String>{};
+    final tunda = <String, String>{};
+
+    for (final c in req.catatan) {
+      if (state.diproses.contains(c.id)) {
+        duplikat.add(c.id);
+        continue;
+      }
+      final hasil = _proses(c, req);
+      if (hasil.alasan == null) {
+        state.diproses.add(c.id);
+        diterima.add(c.id);
+      } else if (hasil.sementara) {
+        tunda[c.id] = hasil.alasan!;
+        _log(req.pemilikId, 'TUNDA', '${c.tipe} ${c.id}: ${hasil.alasan}',
+            req.perangkatId);
+      } else {
+        ditolak[c.id] = hasil.alasan!;
+        _log(req.pemilikId, 'TOLAK', '${c.tipe} ${c.id}: ${hasil.alasan}',
+            req.perangkatId);
+      }
+    }
+    if (duplikat.isNotEmpty) {
+      _log(req.pemilikId, 'DUPLIKAT',
+          '${duplikat.length} catatan kiriman ulang diabaikan', req.perangkatId);
+    }
+    if (req.catatan.isNotEmpty) {
+      _log(
+        req.pemilikId,
+        'SINKRON',
+        '${diterima.length} diterima, ${duplikat.length} duplikat, '
+            '${tunda.length} ditunda, ${ditolak.length} ditolak',
+        req.perangkatId,
+      );
+      _changed();
+    }
+    return _respons(req, diterima, duplikat, ditolak, tunda);
+  }
+
+  SyncResponse _respons(
+    SyncRequest req,
+    List<String> diterima,
+    List<String> duplikat,
+    Map<String, String> ditolak,
+    Map<String, String> tunda,
+  ) {
+    final now = clock();
+    final batas = now.subtract(const Duration(days: 30));
+    List<Warga> warga = const [];
+    List<Transaksi> tx = const [];
+    if (req.peran == Peran.agen) {
+      warga =
+          state.warga.values.where((w) => w.agenId == req.pemilikId).toList();
+      tx = state.transaksi.values
+          .where((t) => t.agenId == req.pemilikId && t.dibuat.isAfter(batas))
+          .toList();
+    } else if (req.peran == Peran.toko) {
+      tx = state.transaksi.values
+          .where((t) =>
+              t.tokoId == req.pemilikId &&
+              t.jenis == JenisTransaksi.kirim &&
+              t.dibuat.isAfter(batas))
+          .toList();
+    }
+    return SyncResponse(
+      diterima: diterima,
+      duplikat: duplikat,
+      ditolak: ditolak,
+      tunda: tunda,
+      tujuan: 'cloud',
+      master: _master(),
+      warga: warga,
+      transaksi: tx,
+      konfirmasi: req.peran == Peran.toko
+          ? [for (final t in tx) ?state.konfirmasi[t.id]]
+          : const [],
+      waktuServer: now,
+    );
+  }
+
+  _HasilProses _proses(CatatanSinkron c, SyncRequest req) {
+    try {
+      switch (c.tipe) {
+        case 'warga':
+          final w = Warga.fromJson(c.data);
+          if (w.id != c.id) {
+            return const _HasilProses.tolak('ID amplop tidak cocok dengan ID warga');
+          }
+          return _prosesWarga(w, req);
+        case 'transaksi':
+          final t = Transaksi.fromJson(c.data);
+          if (t.id != c.id) {
+            return const _HasilProses.tolak(
+                'ID amplop tidak cocok dengan ID transaksi');
+          }
+          return _prosesTransaksi(t, req);
+        case 'konfirmasi':
+          final k = Konfirmasi.fromJson(c.data);
+          if (k.id != c.id) {
+            return const _HasilProses.tolak(
+                'ID amplop tidak cocok dengan ID konfirmasi');
+          }
+          return _prosesKonfirmasi(k, req);
+        case 'pembatalan':
+          final p = Pembatalan.fromJson(c.data);
+          if (p.id != c.id) {
+            return const _HasilProses.tolak(
+                'ID amplop tidak cocok dengan ID pembatalan');
+          }
+          return _prosesPembatalan(p, req);
+      }
+      return const _HasilProses.tolak('Tipe catatan tidak dikenal');
+    } catch (e) {
+      return _HasilProses.tolak('Data rusak: $e');
+    }
+  }
+
+  _HasilProses _prosesWarga(Warga w, SyncRequest req) {
+    if (req.peran != Peran.agen || w.agenId != req.pemilikId) {
+      return const _HasilProses.tolak(
+          'Hanya agen pendamping yang boleh mendaftarkan warga');
+    }
+    final agen = state.agen.where((a) => a.id == req.pemilikId).firstOrNull;
+    if (agen == null) return const _HasilProses.tolak('Agen tidak dikenal');
+    if (!agen.aktif) {
+      return const _HasilProses.tolak('Akun agen sedang non-aktif');
+    }
+    if (state.warga.containsKey(w.id)) {
+      return const _HasilProses.tolak('ID warga sudah terdaftar');
+    }
+    final kampung = state.kampung.where((k) => k.id == w.kampungId).firstOrNull;
+    if (kampung == null) {
+      return const _HasilProses.tolak('Kampung tidak dikenal');
+    }
+    if (!kampung.aktif) {
+      return const _HasilProses.tolak('Kampung sedang non-aktif');
+    }
+    if (!agen.kampungIds.contains(w.kampungId)) {
+      return const _HasilProses.tolak(
+          'Kampung ini di luar wilayah dampingan agen');
+    }
+    if (w.nama.trim().length < 2) {
+      return const _HasilProses.tolak('Nama warga kosong');
+    }
+    state.warga[w.id] = w;
+    _log(req.pemilikId, 'WARGA BARU', '${w.id} (${w.nama})', req.perangkatId);
+    return const _HasilProses.terima();
+  }
+
+  _HasilProses _prosesTransaksi(Transaksi t, SyncRequest req) {
+    if (req.peran != Peran.agen || t.agenId != req.pemilikId) {
+      return const _HasilProses.tolak(
+          'Transaksi hanya boleh dikirim oleh agen pencatatnya');
+    }
+    final agen = state.agen.where((a) => a.id == req.pemilikId).firstOrNull;
+    if (agen == null) return const _HasilProses.tolak('Agen tidak dikenal');
+    if (!agen.aktif) {
+      return const _HasilProses.tolak('Akun agen sedang non-aktif');
+    }
+    if (state.transaksi.containsKey(t.id)) {
+      return const _HasilProses.tolak('ID transaksi sudah dipakai');
+    }
+    if (t.items.isEmpty ||
+        t.items.any((i) => !i.qty.isFinite || i.qty <= 0 || i.qty > 100000)) {
+      return const _HasilProses.tolak('Jumlah barang tidak valid');
+    }
+    final now = clock();
+    if (t.dibuat.isAfter(now.add(_toleransiJamMasaDepan))) {
+      return const _HasilProses.tolak(
+          'Waktu transaksi terlalu jauh di masa depan (periksa jam HP)');
+    }
+    final kampung = state.kampung.where((k) => k.id == t.kampungId).firstOrNull;
+    if (kampung == null) {
+      return const _HasilProses.tolak('Kampung tidak dikenal');
+    }
+    if (!kampung.aktif) {
+      return const _HasilProses.tolak('Kampung sedang non-aktif');
+    }
+    if (!agen.kampungIds.contains(t.kampungId)) {
+      return const _HasilProses.tolak(
+          'Kampung ini di luar wilayah dampingan agen');
+    }
+    final barang = {for (final b in state.barang) b.id: b};
+    for (final i in t.items) {
+      final b = barang[i.barangId];
+      if (b == null) {
+        return _HasilProses.tolak('Barang ${i.barangId} tidak dikenal');
+      }
+      if (!b.aktif) {
+        return _HasilProses.tolak('${b.nama} sedang dinonaktifkan oleh Kantor');
+      }
+      final jenisCocok = t.jenis == JenisTransaksi.setor
+          ? b.jenis == JenisBarang.setor
+          : b.jenis == JenisBarang.pokok;
+      if (!jenisCocok) {
+        return _HasilProses.tolak(
+            '${b.nama} tidak cocok untuk ${t.jenis.name}');
+      }
+      if (i.harga != b.harga) {
+        return _HasilProses.tolak(
+            'Harga ${b.nama} (${i.harga}) tidak sesuai master (${b.harga})');
+      }
+    }
+    if (t.jenis == JenisTransaksi.setor) {
+      final w = state.warga[t.wargaId];
+      if (w == null) {
+        // Bisa jadi pendaftaran warga belum sampai karena urutan sinkron.
+        return const _HasilProses.tunda(
+            'Warga belum terdaftar di cloud, akan dicoba ulang saat sinkron berikutnya');
+      }
+      if (w.agenId != req.pemilikId) {
+        return const _HasilProses.tolak('Warga ini bukan dampingan agen ini');
+      }
+      if (w.kampungId != t.kampungId) {
+        return const _HasilProses.tolak(
+            'Kampung transaksi tidak sesuai dengan kampung warga');
+      }
+    } else {
+      final toko = state.toko.where((k) => k.id == t.tokoId).firstOrNull;
+      if (toko == null) return const _HasilProses.tolak('Toko tidak dikenal');
+      if (!toko.aktif) {
+        return const _HasilProses.tolak('Toko tujuan sedang non-aktif');
+      }
+      if (toko.kampungId != t.kampungId) {
+        return const _HasilProses.tolak(
+            'Kampung transaksi tidak sesuai dengan lokasi toko');
+      }
+    }
+    final versi = state.tarif.where((v) => v.versi == t.tarifVersi).firstOrNull;
+    if (versi == null) {
+      return _HasilProses.tolak('Versi tarif ${t.tarifVersi} tidak dikenal');
+    }
+    final hitung = versi.hitung(t.items, barang, kampung).total;
+    if (hitung != t.tarif) {
+      return _HasilProses.tolak(
+          'Tarif ${t.tarif} tidak sesuai formula ($hitung)');
+    }
+    if (t.jenis == JenisTransaksi.setor && t.total < 0) {
+      return const _HasilProses.tolak(
+          'Total pembayaran ke warga tidak boleh negatif');
+    }
+    final bersih = t.sanitasiMasukCloud(now);
+    state.transaksi[bersih.id] = bersih;
+    _log(
+      req.pemilikId,
+      'TRANSAKSI',
+      '${bersih.id} ${bersih.jenis.name} ${bersih.items.length} barang, total ${rupiah(bersih.total)}',
+      req.perangkatId,
+    );
+    if (bersih.jenis == JenisTransaksi.setor) {
+      final hp = state.warga[bersih.wargaId]?.hp;
+      if (hp != null && hp.isNotEmpty) {
+        _log('Gateway SMS', 'SMS',
+            'Ke ${_samarkan(hp)}: transaksi ${bersih.id} tercatat, nilai ${rupiah(bersih.total)}');
+      }
+    }
+    return const _HasilProses.terima();
+  }
+
+  _HasilProses _prosesKonfirmasi(Konfirmasi k, SyncRequest req) {
+    if (req.peran != Peran.toko || k.tokoId != req.pemilikId) {
+      return const _HasilProses.tolak(
+          'Konfirmasi hanya boleh dikirim oleh toko tujuan');
+    }
+    if (!state.toko.any((t) => t.id == req.pemilikId)) {
+      return const _HasilProses.tolak('Toko tidak dikenal');
+    }
+    if (!k.sesuaiStandar && k.alasan.isEmpty) {
+      return const _HasilProses.tolak(
+          'Alasan ketidaksesuaian wajib diisi jika barang tidak sesuai');
+    }
+    final kiriman = state.transaksi[k.kirimanId];
+    if (kiriman == null) {
+      // Penolakan sementara: outbox toko tetap menyimpannya untuk retry otomatis.
+      return const _HasilProses.tunda(
+          'Kiriman belum masuk cloud (menunggu agen sinkron), akan dicoba ulang otomatis');
+    }
+    if (kiriman.jenis != JenisTransaksi.kirim) {
+      return const _HasilProses.tolak('ID ini bukan transaksi kiriman ke toko');
+    }
+    if (kiriman.tokoId != k.tokoId) {
+      return const _HasilProses.tolak('Kiriman ini bukan untuk toko ini');
+    }
+    if (state.konfirmasi.containsKey(k.kirimanId)) {
+      return const _HasilProses.tolak('Kiriman sudah dikonfirmasi sebelumnya');
+    }
+    state.konfirmasi[k.kirimanId] = k;
+    _log(
+      req.pemilikId,
+      'TERIMA BARANG',
+      '${k.kirimanId}: ${k.sesuaiStandar ? 'sesuai standar' : 'tidak sesuai (${k.alasan.join(', ')})'}',
+      req.perangkatId,
+    );
+    return const _HasilProses.terima();
+  }
+
+  _HasilProses _prosesPembatalan(Pembatalan p, SyncRequest req) {
+    if (req.peran != Peran.agen || p.olehAgen != req.pemilikId) {
+      return const _HasilProses.tolak(
+          'Pembatalan hanya boleh dikirim oleh agen pencatat');
+    }
+    final t = state.transaksi[p.transaksiId];
+    if (t == null) {
+      return const _HasilProses.tunda(
+          'Transaksi belum masuk cloud, pembatalan akan dicoba ulang');
+    }
+    if (t.agenId != req.pemilikId) {
+      return const _HasilProses.tolak('Bukan transaksi agen ini');
+    }
+    if (t.status == StatusTransaksi.dibatalkan) {
+      return const _HasilProses.tolak('Transaksi sudah dibatalkan sebelumnya');
+    }
+    if (t.batchId != null) {
+      return const _HasilProses.tolak(
+          'Transaksi sudah masuk batch bayar, koreksi lewat keuangan');
+    }
+    state.transaksi[t.id] = t.copyWith(status: StatusTransaksi.dibatalkan);
+    _log(req.pemilikId, 'BATAL', '${t.id}: ${p.alasan}', req.perangkatId);
+    return const _HasilProses.terima();
+  }
+
+  String _samarkan(String hp) => hp.length <= 4
+      ? hp
+      : '${'*' * (hp.length - 4)}${hp.substring(hp.length - 4)}';
+
+  // ---------------------------------------------------------------- batch bayar
+
+  @override
+  Future<List<BatchPembayaran>> daftarBatch() async =>
+      state.batch.reversed.toList();
+
+  @override
+  Future<BatchPembayaran> buatBatch(String oleh) async {
+    final now = clock();
+    final id = 'B-${now.year}${_dua(now.month)}${_dua(now.day)}';
+    if (state.batch.any((b) => b.id == id)) {
+      throw const ApiException(
+          'Batch hari ini sudah dibuat (satu batch per hari)');
+    }
+    final tx = state.transaksi.values
+        .where((t) =>
+            t.jenis == JenisTransaksi.setor &&
+            t.status == StatusTransaksi.valid &&
+            t.batchId == null)
+        .toList()
+      ..sort((a, b) => a.dibuat.compareTo(b.dibuat));
+    if (tx.isEmpty) {
+      throw const ApiException('Tidak ada transaksi setor yang menunggu bayar');
+    }
+    final b = BatchPembayaran(
+      id: id,
+      tanggal: now,
+      transaksiIds: tx.map((t) => t.id).toList(),
+      total: tx.fold(0, (s, t) => s + t.total),
+    );
+    for (final t in tx) {
+      state.transaksi[t.id] = t.copyWith(batchId: id);
+    }
+    state.batch.add(b);
+    _log(oleh, 'BATCH DIBUAT',
+        '$id: ${tx.length} transaksi, total ${rupiah(b.total)}');
+    _changed();
+    return b;
+  }
+
+  BatchPembayaran _ganti(
+      String id, BatchPembayaran Function(BatchPembayaran) f) {
+    final i = state.batch.indexWhere((b) => b.id == id);
+    if (i < 0) throw ApiException('Batch $id tidak ditemukan');
+    final b = f(state.batch[i]);
+    state.batch[i] = b;
+    return b;
+  }
+
+  @override
+  Future<BatchPembayaran> setujuiBatch(String id, String oleh) async {
+    final b = _ganti(id, (b) {
+      if (b.status != StatusBatch.menunggu) {
+        throw const ApiException('Batch sudah disetujui');
+      }
+      return b.copyWith(status: StatusBatch.disetujui, penyetuju: oleh);
+    });
+    _log(oleh, 'BATCH DISETUJUI', id);
+    _changed();
+    return b;
+  }
+
+  @override
+  Future<BatchPembayaran> bayarBatch(String id, String oleh) async {
+    final now = clock();
+    final b = _ganti(id, (b) {
+      if (b.status != StatusBatch.disetujui) {
+        throw const ApiException('Batch harus disetujui sebelum dibayar');
+      }
+      return b.copyWith(status: StatusBatch.dibayar, dibayar: now);
+    });
+    for (final tid in b.transaksiIds) {
+      final t = state.transaksi[tid];
+      if (t != null) state.transaksi[tid] = t.copyWith(dibayar: now);
+    }
+    _log(oleh, 'BATCH DIBAYAR', '$id: ${b.transaksiIds.length} warga dibayar');
+    _changed();
+    return b;
+  }
+
+  @override
+  Future<List<Transaksi>> transaksiBatch(String id) async {
+    final b = state.batch.firstWhere((b) => b.id == id,
+        orElse: () => throw ApiException('Batch $id tidak ditemukan'));
+    return [for (final t in b.transaksiIds) ?state.transaksi[t]];
+  }
+
+  // ---------------------------------------------------------------- tarif
+
+  @override
+  Future<TarifVersi> tetapkanTarif(
+      {required int biayaTetap,
+      required Map<int, int> perKg,
+      required String oleh}) async {
+    if (biayaTetap < 0 || perKg.isEmpty || perKg.values.any((v) => v <= 0)) {
+      throw const ApiException(
+          'Tarif harus bernilai positif dan minimal memiliki 1 zona');
+    }
+    final kampungAktif = state.kampung.where((k) => k.aktif);
+    final zonaAktif = (kampungAktif.isEmpty ? state.kampung : kampungAktif)
+        .map((k) => k.zona)
+        .toSet();
+    final kurang = zonaAktif.where((z) => !perKg.containsKey(z)).toList();
+    if (kurang.isNotEmpty) {
+      throw ApiException('Tarif zona ${kurang.join(', ')} belum diisi');
+    }
+    final v = TarifVersi(
+      versi: state.tarifAktif.versi + 1,
+      berlakuMulai: clock(),
+      biayaTetap: biayaTetap,
+      perKg: perKg,
+      dibuatOleh: oleh,
+    );
+    state.tarif.add(v);
+    _log(oleh, 'TARIF BARU',
+        'Versi ${v.versi}: tetap $biayaTetap, per kg ${perKg.toString()}');
+    _changed();
+    return v;
+  }
+
+  // ---------------------------------------------------------------- laporan
+
+  @override
+  Future<List<StatusKiriman>> daftarKiriman() async {
+    final list = state.transaksi.values
+        .where((t) => t.jenis == JenisTransaksi.kirim)
+        .map(_statusKiriman)
+        .toList()
+      ..sort((a, b) => b.kiriman.dibuat.compareTo(a.kiriman.dibuat));
+    return list;
+  }
+
+  StatusKiriman _statusKiriman(Transaksi t) {
+    final k = state.konfirmasi[t.id];
+    final rawLama = k == null
+        ? null
+        : k.dipindai.difference(t.dibuat).inMinutes / (60 * 24);
+    final lama = rawLama == null ? null : (rawLama < 0 ? 0.0 : rawLama);
+    final standar = k != null && k.sesuaiStandar && lama! <= batasHariKirim;
+    return StatusKiriman(t, k, lama, standar);
+  }
+
+  @override
+  Future<List<LogAudit>> audit({int batas = 200}) async {
+    final aman = batas.clamp(1, 1000);
+    return state.audit.reversed.take(aman).toList();
+  }
+
+  @override
+  Future<void> simpanInput(InputMutu input, String oleh) async {
+    if (input.transaksiDiLuarSistem < 0 ||
+        input.biayaOperasional < 0 ||
+        input.biayaPerTransaksiAwal <= 0 ||
+        input.gudangKeluar.values.any((v) => !v.isFinite || v < 0)) {
+      throw const ApiException(
+          'Input mutu tidak valid: nilai tidak boleh negatif dan biaya awal harus > 0');
+    }
+    state.input = input;
+    _log(
+        oleh,
+        'INPUT MUTU',
+        'Gudang keluar ${input.gudangKeluar}, di luar sistem ${input.transaksiDiLuarSistem}, '
+            'biaya ${input.biayaOperasional}');
+    _changed();
+  }
+
+  @override
+  Future<List<HargaAgregat>> laporanHarga() async {
+    final batas = clock().subtract(const Duration(days: 30));
+    final grup = <String, ({double vol, int nilai, Set<String> warga})>{};
+    for (final t in state.transaksi.values) {
+      if (t.jenis != JenisTransaksi.setor ||
+          t.status != StatusTransaksi.valid ||
+          t.dibuat.isBefore(batas)) {
+        continue;
+      }
+      for (final i in t.items) {
+        final key = '${t.kampungId}|${i.barangId}';
+        final g = grup[key] ?? (vol: 0.0, nilai: 0, warga: <String>{});
+        grup[key] = (
+          vol: g.vol + i.qty,
+          nilai: g.nilai + i.nilai,
+          warga: g.warga..add(t.wargaId ?? '-'),
+        );
+      }
+    }
+    return [
+      for (final e in grup.entries)
+        if (e.value.warga.length >= 3)
+          HargaAgregat(e.key.split('|')[0], e.key.split('|')[1], e.value.vol,
+              e.value.nilai, e.value.warga.length)
+    ]..sort((a, b) => a.kampungId.compareTo(b.kampungId));
+  }
+
+  @override
+  Future<Dashboard> dashboard() async {
+    final now = clock();
+    final dari = DateTime(now.year, now.month, now.day - 30);
+    bool di(DateTime d) => !d.isBefore(dari) && !d.isAfter(now);
+    final valid = state.transaksi.values
+        .where((t) => t.status == StatusTransaksi.valid)
+        .toList();
+    final periode = valid.where((t) => di(t.dibuat)).toList();
+    final n = periode.length;
+
+    // 1. Lama pembayaran ke warga (hari), di-clamp >= 0 terhadap clock skew.
+    final dibayar = valid.where((t) =>
+        t.jenis == JenisTransaksi.setor &&
+        t.dibayar != null &&
+        di(t.dibayar!));
+    final lamaBayar = dibayar.isEmpty
+        ? null
+        : dibayar.map((t) {
+              final h = t.dibayar!.difference(t.dibuat).inHours / 24;
+              return h < 0 ? 0.0 : h;
+            }).reduce((a, b) => a + b) /
+            dibayar.length;
+
+    // 2. Pengiriman tidak memenuhi standar (%).
+    final kiriman = periode.where((t) => t.jenis == JenisTransaksi.kirim);
+    final dikonfirmasi =
+        kiriman.where((t) => state.konfirmasi.containsKey(t.id)).toList();
+    final tidakStandar = dikonfirmasi
+        .where((t) => !_statusKiriman(t).memenuhiStandar)
+        .length;
+    final pctTidakStandar = dikonfirmasi.isEmpty
+        ? null
+        : 100 * tidakStandar / dikonfirmasi.length;
+
+    // 3. Transaksi tercatat di sistem (%).
+    final luar = state.input.transaksiDiLuarSistem;
+    final pctTercatat = n + luar == 0 ? null : 100 * n / (n + luar);
+
+    // 4. Selisih catatan operasional (%): log sistem vs catatan gudang.
+    final sistemKeluar = <String, double>{};
+    for (final t in kiriman) {
+      for (final i in t.items) {
+        sistemKeluar[i.barangId] = (sistemKeluar[i.barangId] ?? 0) + i.qty;
+      }
+    }
+    double selisih = 0, totalGudang = 0;
+    state.input.gudangKeluar.forEach((barang, gudang) {
+      selisih += (gudang - (sistemKeluar[barang] ?? 0)).abs();
+      totalGudang += gudang;
+    });
+    final pctSelisih = totalGudang == 0 ? null : 100 * selisih / totalGudang;
+
+    // 5. Biaya per transaksi (indeks terhadap kondisi awal) - aman dari bagi 0.
+    final indeksBiaya = (n == 0 || state.input.biayaPerTransaksiAwal <= 0)
+        ? null
+        : 100 *
+            (state.input.biayaOperasional / n) /
+            state.input.biayaPerTransaksiAwal;
+
+    final sinkronCepat = periode
+        .where((t) =>
+            t.diterimaCloud != null &&
+            t.diterimaCloud!.difference(t.dibuat).inHours <= 24)
+        .length;
+    final kirimanLama =
+        kiriman.where((t) => now.difference(t.dibuat).inDays >= 1).toList();
+    final terlacak =
+        kirimanLama.where((t) => state.konfirmasi.containsKey(t.id)).length;
+
+    final menunggu = valid.where(
+        (t) => t.jenis == JenisTransaksi.setor && t.dibayar == null);
+
+    return Dashboard(
+      dari: dari,
+      sampai: now,
+      jumlahTransaksi: n,
+      menungguBayar: menunggu.length,
+      nilaiMenungguBayar: menunggu.fold(0, (s, t) => s + t.total),
+      kirimanBelumDikonfirmasi: valid
+          .where((t) =>
+              t.jenis == JenisTransaksi.kirim &&
+              !state.konfirmasi.containsKey(t.id))
+          .length,
+      antreanHub: antreanHub?.call() ?? 0,
+      input: state.input,
+      mov: [
+        Indikator(
+          kode: 'M1',
+          nama: 'Selisih catatan operasional',
+          satuan: '%',
+          baseline: 14,
+          targetPilot: 5,
+          targetMov: 5,
+          nilai: pctSelisih,
+          makinKecilMakinBaik: true,
+          metode: 'Log sistem dibanding catatan keluar gudang (stock opname)',
+        ),
+        Indikator(
+          kode: 'M2',
+          nama: 'Lama pembayaran ke warga',
+          satuan: 'hari',
+          baseline: 14,
+          targetPilot: 5,
+          targetMov: 7,
+          nilai: lamaBayar,
+          makinKecilMakinBaik: true,
+          metode: 'Selisih tanggal transaksi dan tanggal batch dibayar',
+        ),
+        Indikator(
+          kode: 'M3',
+          nama: 'Pengiriman tidak memenuhi standar',
+          satuan: '%',
+          baseline: 17,
+          targetPilot: 12,
+          targetMov: 10,
+          nilai: pctTidakStandar,
+          makinKecilMakinBaik: true,
+          metode:
+              'Konfirmasi QR toko: tidak sesuai, atau diterima lebih dari $batasHariKirim hari',
+        ),
+        Indikator(
+          kode: 'M4',
+          nama: 'Transaksi tercatat di sistem',
+          satuan: '%',
+          baseline: 0,
+          targetPilot: 60,
+          targetMov: 70,
+          nilai: pctTercatat,
+          makinKecilMakinBaik: false,
+          metode: 'Transaksi sistem dibagi total (termasuk sampel buku agen)',
+        ),
+        Indikator(
+          kode: 'M5',
+          nama: 'Biaya per transaksi (indeks)',
+          satuan: '%',
+          baseline: 100,
+          targetPilot: 105,
+          targetMov: 100,
+          nilai: indeksBiaya,
+          makinKecilMakinBaik: true,
+          metode: 'Biaya operasional dibagi jumlah transaksi, dibanding awal',
+        ),
+      ],
+      pendukung: [
+        Indikator(
+          kode: 'P1',
+          nama: 'Tersinkron ke cloud dalam 24 jam',
+          satuan: '%',
+          baseline: 0,
+          targetPilot: 98,
+          targetMov: 98,
+          nilai: n == 0 ? null : 100 * sinkronCepat / n,
+          makinKecilMakinBaik: false,
+          metode: 'Waktu diterima cloud dikurangi waktu dicatat di perangkat',
+        ),
+        Indikator(
+          kode: 'P2',
+          nama: 'Ketertelusuran QR kiriman',
+          satuan: '%',
+          baseline: 0,
+          targetPilot: 95,
+          targetMov: 95,
+          nilai:
+              kirimanLama.isEmpty ? null : 100 * terlacak / kirimanLama.length,
+          makinKecilMakinBaik: false,
+          metode: 'Kiriman (umur >= 1 hari) yang QR-nya sudah dipindai toko',
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------- ekspor CSV
+
+  @override
+  Future<String> eksporCsv(JenisLaporan jenis) async {
+    final kampungById = {for (final k in state.kampung) k.id: k};
+    final barangById = {for (final b in state.barang) b.id: b};
+    final tokoById = {for (final t in state.toko) t.id: t};
+
+    switch (jenis) {
+      case JenisLaporan.transaksi:
+        final daftar = state.transaksi.values.toList()
+          ..sort((a, b) => b.dibuat.compareTo(a.dibuat));
+        return buatCsv(
+          const [
+            'ID Transaksi',
+            'Tanggal Dibuat',
+            'Jenis',
+            'Status',
+            'Agen',
+            'Kampung',
+            'Distrik',
+            'Zona',
+            'Pihak (Warga/Toko)',
+            'Rincian Barang',
+            'Total Berat (kg)',
+            'Nilai Barang (Rp)',
+            'Tarif Angkut (Rp)',
+            'Total Bersih (Rp)',
+            'Batch Bayar',
+            'Tanggal Dibayar',
+            'Diterima Server',
+          ],
+          [
+            for (final t in daftar)
+              () {
+                final k = kampungById[t.kampungId];
+                final pihak = t.jenis == JenisTransaksi.setor
+                    ? (state.warga[t.wargaId]?.nama ?? t.wargaId ?? '-')
+                    : (tokoById[t.tokoId]?.nama ?? t.tokoId ?? '-');
+                final beratKg = t.items.fold<double>(
+                  0,
+                  (sum, i) =>
+                      sum + i.qty * (barangById[i.barangId]?.kgPerSatuan ?? 0),
+                );
+                final rincian = t.items
+                    .map((i) =>
+                        '${barangById[i.barangId]?.nama ?? i.barangId} x${i.qty}')
+                    .join('; ');
+                return <Object?>[
+                  t.id,
+                  t.dibuat.toIso8601String(),
+                  t.jenis.name,
+                  t.status.name,
+                  t.agenId,
+                  k?.nama ?? t.kampungId,
+                  k?.distrik ?? '-',
+                  k?.zona ?? '',
+                  pihak,
+                  rincian,
+                  beratKg.toStringAsFixed(2),
+                  t.nilaiBarang,
+                  t.tarif,
+                  t.total,
+                  t.batchId ?? '',
+                  t.dibayar?.toIso8601String() ?? '',
+                  t.diterimaCloud?.toIso8601String() ?? '',
+                ];
+              }(),
+          ],
+        );
+
+      case JenisLaporan.pembayaran:
+        final daftar = state.batch.reversed.toList();
+        return buatCsv(
+          const [
+            'ID Batch',
+            'Tanggal Buat',
+            'Jumlah Transaksi',
+            'Total Pembayaran (Rp)',
+            'Status',
+            'Penyetuju',
+            'Tanggal Dibayar',
+            'Daftar ID Transaksi',
+          ],
+          [
+            for (final b in daftar)
+              <Object?>[
+                b.id,
+                b.tanggal.toIso8601String(),
+                b.transaksiIds.length,
+                b.total,
+                b.status.name,
+                b.penyetuju ?? '',
+                b.dibayar?.toIso8601String() ?? '',
+                b.transaksiIds.join('; '),
+              ],
+          ],
+        );
+
+      case JenisLaporan.mov:
+        final d = await dashboard();
+        return buatCsv(
+          const [
+            'Kode',
+            'Kelompok',
+            'Indikator',
+            'Nilai Saat Ini',
+            'Satuan',
+            'Baseline',
+            'Target Pilot',
+            'Target MOV',
+            'Status Tercapai',
+            'Metode Pengukuran',
+          ],
+          [
+            for (final i in d.mov)
+              <Object?>[
+                i.kode,
+                'MOV',
+                i.nama,
+                i.nilai == null ? '' : i.nilai!.toStringAsFixed(2),
+                i.satuan,
+                i.baseline,
+                i.targetPilot,
+                i.targetMov,
+                i.nilai == null
+                    ? 'Belum Ada Data'
+                    : (i.tercapai ? 'Tercapai' : 'Belum Tercapai'),
+                i.metode,
+              ],
+            for (final i in d.pendukung)
+              <Object?>[
+                i.kode,
+                'Pendukung',
+                i.nama,
+                i.nilai == null ? '' : i.nilai!.toStringAsFixed(2),
+                i.satuan,
+                i.baseline,
+                i.targetPilot,
+                i.targetMov,
+                i.nilai == null
+                    ? 'Belum Ada Data'
+                    : (i.tercapai ? 'Tercapai' : 'Belum Tercapai'),
+                i.metode,
+              ],
+          ],
+        );
+
+      case JenisLaporan.audit:
+        final daftar = state.audit.reversed.take(1000).toList();
+        return buatCsv(
+          const ['Waktu', 'Pelaku', 'Aksi', 'Detail', 'Perangkat'],
+          [
+            for (final l in daftar)
+              <Object?>[
+                l.waktu.toIso8601String(),
+                l.siapa,
+                l.aksi,
+                l.detail,
+                l.perangkat ?? '',
+              ],
+          ],
+        );
+    }
+  }
+
+  // ---------------------------------------------------------------- backup & restore
+
+  BackupRingkasan _ringkasanState(CloudState s) => BackupRingkasan(
+        kampung: s.kampung.length,
+        barang: s.barang.length,
+        agen: s.agen.length,
+        toko: s.toko.length,
+        warga: s.warga.length,
+        transaksi: s.transaksi.length,
+        batch: s.batch.length,
+      );
+
+  @override
+  Future<BackupSnapshot> buatBackup(String oleh) async {
+    final raw = state.toJson();
+    // Jangan pernah mengekspor token sesi aktif ke berkas backup.
+    raw['sesi'] = <Object?>[];
+    final checksum = hitungChecksumBackup(raw);
+    final ringkasan = _ringkasanState(state);
+    _log(
+      oleh,
+      'BACKUP DATA',
+      'Snapshot dibuat (${ringkasan.transaksi} transaksi, ${ringkasan.warga} warga, sha256:${checksum.substring(0, 12)})',
+    );
+    _changed();
+    return BackupSnapshot(
+      versiSkema: BackupSnapshot.versiSkemaSaatIni,
+      dibuatPada: clock(),
+      dibuatOleh: oleh,
+      checksumSha256: checksum,
+      ringkasan: ringkasan,
+      data: raw,
+    );
+  }
+
+  @override
+  Future<BackupRingkasan> pulihkanBackup(
+    BackupSnapshot snapshot,
+    String oleh, {
+    String? pertahankanTokenSesi,
+  }) async {
+    if (snapshot.versiSkema != BackupSnapshot.versiSkemaSaatIni) {
+      throw ApiException(
+        'Versi skema backup (${snapshot.versiSkema}) tidak didukung server ini',
+      );
+    }
+    if (!snapshot.checksumValid) {
+      throw const ApiException(
+        'Checksum SHA-256 backup tidak cocok. Berkas mungkin rusak atau diubah.',
+      );
+    }
+    final CloudState pulih;
+    try {
+      pulih = CloudState.fromJson(snapshot.data);
+    } catch (e) {
+      throw ApiException('Isi data backup tidak valid: $e');
+    }
+    if (pulih.tarif.isEmpty) {
+      throw const ApiException(
+          'Backup tidak memiliki konfigurasi tarif angkut yang valid');
+    }
+
+    // Pertahankan sesi admin yang sedang menjalankan restore + hash PIN Kantor jika backup kosong.
+    final kunciKantor = kunciPinPeran(Peran.kantor, 'KANTOR');
+    final pinKantorLama = state.pinHash[kunciKantor];
+    final sesiAdminSaatIni =
+        pertahankanTokenSesi == null ? null : state.sesi[pertahankanTokenSesi];
+
+    state.kampung = pulih.kampung;
+    state.barang = pulih.barang;
+    state.agen = pulih.agen;
+    state.toko = pulih.toko;
+    state.tarif = pulih.tarif;
+    state.warga
+      ..clear()
+      ..addAll(pulih.warga);
+    state.transaksi
+      ..clear()
+      ..addAll(pulih.transaksi);
+    state.konfirmasi
+      ..clear()
+      ..addAll(pulih.konfirmasi);
+    state.batch
+      ..clear()
+      ..addAll(pulih.batch);
+    state.audit
+      ..clear()
+      ..addAll(pulih.audit);
+    state.diproses
+      ..clear()
+      ..addAll(pulih.diproses);
+    state.input = pulih.input;
+    state.pinHash
+      ..clear()
+      ..addAll(pulih.pinHash);
+    if (!state.pinHash.containsKey(kunciKantor) &&
+        _pinKantorEnvHash == null &&
+        pinKantorLama != null) {
+      state.pinHash[kunciKantor] = pinKantorLama;
+    }
+    // Cabut semua sesi perangkat lama setelah restore, kecuali sesi Admin Kantor pemanggil.
+    state.sesi.clear();
+    if (sesiAdminSaatIni != null) {
+      state.sesi[sesiAdminSaatIni.token] = sesiAdminSaatIni;
+    }
+
+    final ringkasan = _ringkasanState(state);
+    _log(
+      oleh,
+      'PULIHKAN BACKUP',
+      'Database dipulihkan dari snapshot ${tanggalJam(snapshot.dibuatPada)} '
+          '(${ringkasan.transaksi} transaksi, ${ringkasan.warga} warga)',
+    );
+    _changed();
+    return ringkasan;
+  }
+}
+
+String _dua(int n) => n.toString().padLeft(2, '0');

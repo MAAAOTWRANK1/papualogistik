@@ -1,0 +1,574 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:papua_core/papua_core.dart';
+import 'package:shelf/shelf.dart';
+import 'package:shelf_router/shelf_router.dart';
+
+/// Batas ukuran body JSON standar per request (2 MB).
+const _batasBodyByte = 2 * 1024 * 1024;
+
+/// Batas ukuran body khusus restore backup (5 MB).
+const _batasRestoreByte = 5 * 1024 * 1024;
+
+Response _json(Object? o, [int status = 200]) => Response(status,
+    body: jsonEncode(o),
+    headers: {'content-type': 'application/json; charset=utf-8'});
+
+Future<Map<String, Object?>> _body(Request r,
+    {int batasByte = _batasBodyByte}) async {
+  final bytes = <int>[];
+  await for (final chunk in r.read()) {
+    bytes.addAll(chunk);
+    if (bytes.length > batasByte) {
+      final mb = (batasByte / (1024 * 1024)).round();
+      throw ApiException('Ukuran data terlalu besar (maksimal $mb MB)',
+          statusCode: 413);
+    }
+  }
+  if (bytes.isEmpty) return {};
+  final decoded = jsonDecode(utf8.decode(bytes));
+  if (decoded is! Map) {
+    throw const FormatException('Body JSON harus berupa objek');
+  }
+  return decoded.cast<String, Object?>();
+}
+
+String _reqStr(Map<String, Object?> b, String key) {
+  final v = b[key];
+  if (v is String && v.trim().isNotEmpty) return v.trim();
+  throw FormatException('Field "$key" wajib diisi');
+}
+
+String? _ekstrakBearer(Request req) {
+  final auth = req.headers['authorization'];
+  if (auth == null) return null;
+  if (auth.length > 7 && auth.substring(0, 7).toLowerCase() == 'bearer ') {
+    final token = auth.substring(7).trim();
+    return token.isEmpty ? null : token;
+  }
+  return null;
+}
+
+Peran _parsePeran(Object? raw) {
+  if (raw is! String) throw const FormatException('Field "peran" wajib string');
+  for (final p in Peran.values) {
+    if (p.name == raw) return p;
+  }
+  throw FormatException('Peran "$raw" tidak dikenal');
+}
+
+SesiPerangkat _wajibSesi(Request req, CloudService cloud, {Peran? peranWajib}) {
+  final token = _ekstrakBearer(req);
+  final perangkatId = req.headers['x-perangkat-id'];
+  final sesi = cloud.validasiSesi(token, perangkatId);
+  if (sesi == null) {
+    throw const ApiException(
+      'Sesi perangkat tidak valid atau belum masuk dengan PIN',
+      statusCode: 401,
+    );
+  }
+  if (peranWajib != null && sesi.peran != peranWajib) {
+    throw ApiException(
+      'Akses ditolak: hanya peran ${peranWajib.name} yang diizinkan',
+      statusCode: 403,
+    );
+  }
+  return sesi;
+}
+
+SesiPerangkat _wajibSesiHub(Request req, HubService hub) {
+  final token = _ekstrakBearer(req);
+  final perangkatId = req.headers['x-perangkat-id'];
+  final sesi = hub.validasiSesi(token, perangkatId);
+  if (sesi == null) {
+    throw const ApiException(
+      'Perangkat belum terautentikasi PIN pada hub ini',
+      statusCode: 401,
+    );
+  }
+  return sesi;
+}
+
+Map<String, Object?> _ekstrakObjekMaster(
+  Map<String, Object?> body,
+  String key,
+  String? pathId,
+) {
+  final raw = body[key];
+  final map = raw is Map
+      ? Map<String, Object?>.of(raw.cast<String, Object?>())
+      : Map<String, Object?>.of(body);
+  if (pathId != null && pathId.isNotEmpty) {
+    final decodedId = Uri.decodeComponent(pathId);
+    final existingId = map['id'];
+    if (existingId is String && existingId.isNotEmpty && existingId != decodedId) {
+      throw const ApiException('ID pada URL tidak cocok dengan isi data');
+    }
+    map['id'] = decodedId;
+  }
+  return map;
+}
+
+String _ekstrakOleh(Map<String, Object?> body, SesiPerangkat sesi) {
+  final raw = body['oleh'];
+  if (raw is String && raw.trim().isNotEmpty) return raw.trim();
+  return 'Kantor (${sesi.perangkatId})';
+}
+
+bool _originLokal(String origin) {
+  final uri = Uri.tryParse(origin);
+  if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
+    return false;
+  }
+  return uri.host == 'localhost' || uri.host == '127.0.0.1';
+}
+
+/// Middleware: CORS ketat (tanpa wildcard pada endpoint terautentikasi),
+/// kunci API opsional (constant-time), dan penanganan galat bersih.
+Middleware dasar({String? kunci, List<String>? corsOrigins}) =>
+    (inner) => (req) async {
+          final origin = req.headers['origin'];
+          String? allowOrigin;
+          if (origin != null && origin.isNotEmpty) {
+            if (corsOrigins != null && corsOrigins.isNotEmpty) {
+              if (corsOrigins.contains(origin)) allowOrigin = origin;
+            } else if (_originLokal(origin)) {
+              allowOrigin = origin;
+            }
+          }
+          final cors = <String, String>{
+            'access-control-allow-origin': ?allowOrigin,
+            if (allowOrigin != null) 'vary': 'origin',
+            'access-control-allow-headers':
+                'content-type, authorization, x-perangkat-id, x-api-key',
+            'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
+          };
+          if (req.method == 'OPTIONS') return Response.ok('', headers: cors);
+          if (kunci != null && kunci.isNotEmpty && req.url.path != 'status') {
+            final apiKey = req.headers['x-api-key'] ?? '';
+            final bearer = _ekstrakBearer(req) ?? '';
+            final cocok =
+                samaKonstan(apiKey, kunci) || samaKonstan(bearer, kunci);
+            if (!cocok) {
+              return _json({'galat': 'Kunci API salah'}, 401)
+                  .change(headers: cors);
+            }
+          }
+          try {
+            final res = await inner(req);
+            return res.change(headers: cors);
+          } on ApiException catch (e) {
+            return _json({'galat': e.pesan}, e.statusCode)
+                .change(headers: cors);
+          } on FormatException catch (e) {
+            return _json({'galat': 'Data tidak valid: ${e.message}'}, 400)
+                .change(headers: cors);
+          } on TypeError {
+            return _json({'galat': 'Format tipe data JSON tidak sesuai'}, 400)
+                .change(headers: cors);
+          } on ArgumentError catch (e) {
+            return _json({'galat': 'Parameter tidak valid: ${e.message}'}, 400)
+                .change(headers: cors);
+          }
+        };
+
+/// Rute untuk mode cloud (server lokal laptop / pusat) dengan autentikasi PIN
+/// perangkat, validasi header `Authorization` + `X-Perangkat-Id`, CRUD Master Data,
+/// ekspor CSV, dan backup/restore ber-checksum SHA-256.
+Handler ruteCloud(
+  CloudService cloud, {
+  String? kunci,
+  List<String>? corsOrigins,
+  void Function()? onBeforeRestore,
+}) {
+  final r = Router()
+    // --- Endpoint publik / autentikasi ---
+    ..get('/status', (Request _) async {
+      final auth = await cloud.statusAuth();
+      return _json({
+        'mode': 'cloud',
+        'ok': true,
+        'kantorTerdaftar': auth.kantorTerdaftar,
+      });
+    })
+    ..get('/master',
+        (Request _) async => _json((await cloud.master()).toJson()))
+    ..get('/auth/status',
+        (Request _) async => _json((await cloud.statusAuth()).toJson()))
+    ..post('/auth/klaim-kantor', (Request q) async {
+      final b = await _body(q);
+      final sesi = await cloud.klaimKantor(
+        perangkatId: _reqStr(b, 'perangkatId'),
+        pin: _reqStr(b, 'pin'),
+      );
+      return _json(sesi.toJson());
+    })
+    ..post('/auth/masuk', (Request q) async {
+      final b = await _body(q);
+      final peran = _parsePeran(b['peran']);
+      final pemilikId =
+          peran == Peran.kantor ? 'KANTOR' : _reqStr(b, 'pemilikId');
+      final sesi = await cloud.masuk(
+        peran: peran,
+        pemilikId: pemilikId,
+        perangkatId: _reqStr(b, 'perangkatId'),
+        pin: _reqStr(b, 'pin'),
+      );
+      return _json(sesi.toJson());
+    })
+    ..post('/auth/keluar', (Request q) async {
+      final sesi = _wajibSesi(q, cloud);
+      await cloud.keluarSesi(sesi.token);
+      return _json({'ok': true});
+    })
+    ..post('/auth/pin', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final peran = _parsePeran(b['peran']);
+      final pemilikId =
+          peran == Peran.kantor ? 'KANTOR' : _reqStr(b, 'pemilikId');
+      await cloud.aturPinPerangkat(
+        peran: peran,
+        pemilikId: pemilikId,
+        pinBaru: _reqStr(b, 'pinBaru'),
+        oleh: _ekstrakOleh(b, sesi),
+        kecualiToken: sesi.token,
+      );
+      return _json({'ok': true});
+    })
+    // --- Endpoint sinkronisasi perangkat (terikat sesi & ID perangkat) ---
+    ..post('/sinkron', (Request q) async {
+      final sesi = _wajibSesi(q, cloud);
+      final syncReq = SyncRequest.fromJson(await _body(q));
+      if (syncReq.peran != sesi.peran ||
+          syncReq.pemilikId != sesi.pemilikId ||
+          !samaKonstan(syncReq.perangkatId, sesi.perangkatId)) {
+        throw const ApiException(
+          'Identitas sinkronisasi tidak cocok dengan sesi perangkat terautentikasi',
+          statusCode: 403,
+        );
+      }
+      final res = await cloud.sinkron(syncReq);
+      return _json(res.toJson());
+    })
+    // --- Endpoint CRUD Master Data (khusus Admin Kantor) ---
+    ..post('/master/kampung', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final k = Kampung.fromJson(_ekstrakObjekMaster(b, 'kampung', null));
+      return _json((await cloud.simpanKampung(k, _ekstrakOleh(b, sesi))).toJson());
+    })
+    ..put('/master/kampung/<id>', (Request q, String id) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final k = Kampung.fromJson(_ekstrakObjekMaster(b, 'kampung', id));
+      return _json((await cloud.simpanKampung(k, _ekstrakOleh(b, sesi))).toJson());
+    })
+    ..post('/master/barang', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final brg = Barang.fromJson(_ekstrakObjekMaster(b, 'barang', null));
+      return _json((await cloud.simpanBarang(brg, _ekstrakOleh(b, sesi))).toJson());
+    })
+    ..put('/master/barang/<id>', (Request q, String id) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final brg = Barang.fromJson(_ekstrakObjekMaster(b, 'barang', id));
+      return _json((await cloud.simpanBarang(brg, _ekstrakOleh(b, sesi))).toJson());
+    })
+    ..post('/master/agen', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final ag = Agen.fromJson(_ekstrakObjekMaster(b, 'agen', null));
+      return _json((await cloud.simpanAgen(ag, _ekstrakOleh(b, sesi))).toJson());
+    })
+    ..put('/master/agen/<id>', (Request q, String id) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final ag = Agen.fromJson(_ekstrakObjekMaster(b, 'agen', id));
+      return _json((await cloud.simpanAgen(ag, _ekstrakOleh(b, sesi))).toJson());
+    })
+    ..post('/master/toko', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final tk = Toko.fromJson(_ekstrakObjekMaster(b, 'toko', null));
+      return _json((await cloud.simpanToko(tk, _ekstrakOleh(b, sesi))).toJson());
+    })
+    ..put('/master/toko/<id>', (Request q, String id) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final tk = Toko.fromJson(_ekstrakObjekMaster(b, 'toko', id));
+      return _json((await cloud.simpanToko(tk, _ekstrakOleh(b, sesi))).toJson());
+    })
+    // --- Endpoint Operasional Kantor (khusus Admin Kantor) ---
+    ..get('/dashboard', (Request q) async {
+      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      return _json((await cloud.dashboard()).toJson());
+    })
+    ..post('/input', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final rawInput = b['input'];
+      if (rawInput is! Map) {
+        throw const FormatException('Field "input" harus berupa objek');
+      }
+      await cloud.simpanInput(
+          InputMutu.fromJson(rawInput.cast<String, Object?>()),
+          _ekstrakOleh(b, sesi));
+      return _json({'ok': true});
+    })
+    ..get('/batch', (Request q) async {
+      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      return _json(
+          (await cloud.daftarBatch()).map((e) => e.toJson()).toList());
+    })
+    ..post('/batch', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      return _json((await cloud.buatBatch(_ekstrakOleh(b, sesi))).toJson());
+    })
+    ..post('/batch/<id>/setujui', (Request q, String id) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      return _json(
+          (await cloud.setujuiBatch(id, _ekstrakOleh(b, sesi))).toJson());
+    })
+    ..post('/batch/<id>/bayar', (Request q, String id) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      return _json(
+          (await cloud.bayarBatch(id, _ekstrakOleh(b, sesi))).toJson());
+    })
+    ..get('/batch/<id>/transaksi', (Request q, String id) async {
+      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      return _json(
+          (await cloud.transaksiBatch(id)).map((e) => e.toJson()).toList());
+    })
+    ..get('/kiriman', (Request q) async {
+      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      return _json(
+          (await cloud.daftarKiriman()).map((e) => e.toJson()).toList());
+    })
+    ..get('/audit', (Request q) async {
+      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final rawBatas = int.tryParse(q.url.queryParameters['batas'] ?? '') ?? 200;
+      final batas = rawBatas.clamp(1, 1000);
+      return _json(
+          (await cloud.audit(batas: batas)).map((e) => e.toJson()).toList());
+    })
+    ..post('/tarif', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q);
+      final biayaTetap = b['biayaTetap'];
+      final rawPerKg = b['perKg'];
+      if (biayaTetap is! int || rawPerKg is! Map) {
+        throw const FormatException(
+            'Field "biayaTetap" (int) dan "perKg" (map) wajib valid');
+      }
+      final perKg = <int, int>{};
+      for (final e in rawPerKg.entries) {
+        final zona = int.tryParse('${e.key}');
+        final tarif = e.value;
+        if (zona == null || tarif is! int) {
+          throw const FormatException('Zona dan tarif perKg harus bilangan bulat');
+        }
+        perKg[zona] = tarif;
+      }
+      final v = await cloud.tetapkanTarif(
+        biayaTetap: biayaTetap,
+        perKg: perKg,
+        oleh: _ekstrakOleh(b, sesi),
+      );
+      return _json(v.toJson());
+    })
+    ..get('/harga', (Request q) async {
+      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      return _json(
+          (await cloud.laporanHarga()).map((e) => e.toJson()).toList());
+    })
+    // --- Fase 3: Ekspor CSV & Backup / Restore (khusus Admin Kantor) ---
+    ..get('/laporan/ekspor', (Request q) async {
+      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final rawJenis = (q.url.queryParameters['jenis'] ?? 'transaksi').trim();
+      final jenis = JenisLaporan.values
+          .where((e) => e.name == rawJenis)
+          .firstOrNull;
+      if (jenis == null) {
+        throw ApiException(
+          'Jenis laporan "$rawJenis" tidak dikenal (pilih: transaksi, pembayaran, mov, audit)',
+        );
+      }
+      final csv = await cloud.eksporCsv(jenis);
+      return Response.ok(
+        csv,
+        headers: {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition':
+              'attachment; filename="papualogistik_${jenis.name}.csv"',
+          'x-content-type-options': 'nosniff',
+        },
+      );
+    })
+    ..get('/admin/backup', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final rawOleh = q.url.queryParameters['oleh']?.trim();
+      final oleh = (rawOleh != null && rawOleh.isNotEmpty)
+          ? rawOleh
+          : 'Kantor (${sesi.perangkatId})';
+      final snap = await cloud.buatBackup(oleh);
+      return _json(snap.toJson());
+    })
+    ..post('/admin/restore', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final b = await _body(q, batasByte: _batasRestoreByte);
+      final rawSnap = b['snapshot'] is Map
+          ? (b['snapshot'] as Map).cast<String, Object?>()
+          : b;
+      final snap = BackupSnapshot.fromJson(rawSnap);
+      if (!snap.checksumValid) {
+        throw const ApiException(
+          'Checksum SHA-256 backup tidak cocok. Berkas mungkin rusak atau diubah.',
+        );
+      }
+      onBeforeRestore?.call();
+      final ringkasan = await cloud.pulihkanBackup(
+        snap,
+        _ekstrakOleh(b, sesi),
+        pertahankanTokenSesi: sesi.token,
+      );
+      return _json(ringkasan.toJson());
+    });
+  return const Pipeline()
+      .addMiddleware(dasar(kunci: kunci, corsOrigins: corsOrigins))
+      .addHandler(r.call);
+}
+
+/// Rute untuk mode hub kecamatan (store and forward + cache sesi perangkat).
+Handler ruteHub(HubService hub, {String? kunci, List<String>? corsOrigins}) {
+  final r = Router()
+    ..get(
+        '/status',
+        (Request _) => _json({
+              'mode': 'hub',
+              'ok': true,
+              'id': hub.id,
+              'antrean': hub.jumlahAntrean,
+              'terakhirTeruskan': hub.terakhirTeruskan?.toIso8601String(),
+            }))
+    ..get('/master',
+        (Request _) async => _json((await hub.master()).toJson()))
+    ..get('/auth/status',
+        (Request _) async => _json((await hub.upstream.statusAuth()).toJson()))
+    ..post('/auth/masuk', (Request q) async {
+      final b = await _body(q);
+      final peran = _parsePeran(b['peran']);
+      final pemilikId =
+          peran == Peran.kantor ? 'KANTOR' : _reqStr(b, 'pemilikId');
+      final sesi = await hub.masuk(
+        peran: peran,
+        pemilikId: pemilikId,
+        perangkatId: _reqStr(b, 'perangkatId'),
+        pin: _reqStr(b, 'pin'),
+      );
+      return _json(sesi.toJson());
+    })
+    ..post('/auth/keluar', (Request q) async {
+      final sesi = _wajibSesiHub(q, hub);
+      await hub.keluarSesi(sesi.token);
+      return _json({'ok': true});
+    })
+    ..post('/sinkron', (Request q) async {
+      final sesi = _wajibSesiHub(q, hub);
+      final syncReq = SyncRequest.fromJson(await _body(q));
+      if (syncReq.peran != sesi.peran ||
+          syncReq.pemilikId != sesi.pemilikId ||
+          !samaKonstan(syncReq.perangkatId, sesi.perangkatId)) {
+        throw const ApiException(
+          'Identitas sinkronisasi tidak cocok dengan sesi perangkat terautentikasi',
+          statusCode: 403,
+        );
+      }
+      final res = await hub.sinkron(syncReq);
+      return _json(res.toJson());
+    })
+    ..post('/teruskan',
+        (Request _) async => _json({'diteruskan': await hub.teruskan()}));
+  return const Pipeline()
+      .addMiddleware(dasar(kunci: kunci, corsOrigins: corsOrigins))
+      .addHandler(r.call);
+}
+
+/// Memuat state cloud dari berkas JSON, atau inisialisasi baru.
+/// Secara default (`contoh: false`), memakai state produksi bersih tanpa warga/transaksi dummy.
+CloudState muatState(File berkas, {required bool contoh}) {
+  if (berkas.existsSync()) {
+    return CloudState.fromJson(
+        (jsonDecode(berkas.readAsStringSync()) as Map).cast<String, Object?>());
+  }
+  return contoh
+      ? buatDataContoh(DateTime.now(), denganRiwayat: true)
+      : buatStateProduksi(DateTime.now());
+}
+
+void simpanState(File berkas, CloudState s) => _tulisJsonAman(berkas, s.toJson());
+
+/// Membuat salinan pengaman otomatis di disk (nama ditentukan server berbasis
+/// timestamp UTC, bukan dari input klien) sebelum proses restore dijalankan.
+File? cadangkanFileSebelumRestore(File berkas) {
+  if (!berkas.existsSync()) return null;
+  final cap = DateTime.now().toUtc().millisecondsSinceEpoch;
+  final salinan = File('${berkas.path}.bak.$cap');
+  berkas.copySync(salinan.path);
+  return salinan;
+}
+
+/// Memuat state Hub dari berkas JSON disk agar tahan mati listrik / restart terminal.
+HubService muatHubState(
+  File berkas, {
+  required String id,
+  required CloudApi upstream,
+  CloudApi Function(SesiPerangkat? sesi)? buatUpstream,
+  DateTime Function()? clock,
+  void Function()? onChanged,
+}) {
+  if (berkas.existsSync()) {
+    try {
+      final raw =
+          (jsonDecode(berkas.readAsStringSync()) as Map).cast<String, Object?>();
+      return HubService.fromJson(
+        raw,
+        upstream,
+        buatUpstream: buatUpstream,
+        clock: clock,
+        onChanged: onChanged,
+      );
+    } catch (e) {
+      stderr.writeln(
+          'Peringatan: gagal membaca ${berkas.path} ($e), memulai hub baru.');
+    }
+  }
+  return HubService(
+    id,
+    upstream,
+    buatUpstream: buatUpstream,
+    clock: clock,
+    onChanged: onChanged,
+  );
+}
+
+void simpanHubState(File berkas, HubService hub) =>
+    _tulisJsonAman(berkas, hub.toJson());
+
+/// Penulisan file JSON atomik dengan fallback aman untuk Windows.
+void _tulisJsonAman(File berkas, Map<String, Object?> data) {
+  berkas.parent.createSync(recursive: true);
+  final konten = jsonEncode(data);
+  final tmp = File('${berkas.path}.tmp')..writeAsStringSync(konten, flush: true);
+  try {
+    tmp.renameSync(berkas.path);
+  } on FileSystemException {
+    berkas.writeAsStringSync(konten, flush: true);
+    if (tmp.existsSync()) tmp.deleteSync();
+  }
+}

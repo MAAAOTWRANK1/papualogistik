@@ -1,0 +1,330 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:papua_core/papua_core.dart';
+
+import '../umum/printer_lan.dart';
+import '../umum/widgets.dart';
+
+class StrukScreen extends StatelessWidget {
+  final Transaksi transaksi;
+  final Duration? durasi;
+  final bool baru;
+  const StrukScreen(
+      {super.key, required this.transaksi, this.durasi, this.baru = false});
+
+  Future<void> _salinTeksStruk(
+    BuildContext context,
+    MasterData m,
+    String? namaPenerima,
+  ) async {
+    final teks =
+        StrukThermal.formatTeks58mm(transaksi, m, namaPenerima: namaPenerima);
+    await Clipboard.setData(ClipboardData(text: teks));
+    if (context.mounted) {
+      tampilkanPesan(
+        context,
+        'Teks struk 58mm disalin. Siap ditempel ke RawBT / WhatsApp / SMS.',
+      );
+    }
+  }
+
+  Future<void> _bukaPanelCetak(
+    BuildContext context,
+    MasterData m,
+    String? namaPenerima,
+  ) async {
+    final s = AppScope.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => AppScope(
+        state: s,
+        child: _PanelCetakThermal(
+          transaksi: transaksi,
+          master: m,
+          namaPenerima: namaPenerima,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final m = s.master!;
+    final t = transaksi;
+    final nama = t.wargaId != null
+        ? s.warga.where((w) => w.id == t.wargaId).firstOrNull?.nama
+        : m.tokoById[t.tokoId]?.nama;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+            t.jenis == JenisTransaksi.setor ? 'Struk Digital' : 'Label Kiriman'),
+      ),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (baru)
+          Kotak(
+            warna: Warna.hijauMuda,
+            garis: Warna.hijau,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.check_circle_rounded,
+                  color: Warna.hijau, size: 30),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Tersimpan Aman di HP',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15.5,
+                        color: Warna.tinta,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [
+                        'Akan dikirim otomatis saat sinkron ke server laptop.',
+                        if (durasi != null)
+                          'Waktu catat ${durasi!.inMinutes}:${(durasi!.inSeconds % 60).toString().padLeft(2, '0')} '
+                              '(${durasi!.inSeconds <= 180 ? 'memenuhi' : 'melewati'} target 3 menit).',
+                      ].join(' '),
+                      style: const TextStyle(fontSize: 13, color: Warna.tinta),
+                    ),
+                  ],
+                ),
+              ),
+            ]),
+          ),
+        if (t.status == StatusTransaksi.dibatalkan) ...[
+          const SizedBox(height: 8),
+          const Kotak(
+            warna: Warna.aksenMuda,
+            garis: Warna.aksen,
+            child: Row(children: [
+              Icon(Icons.block_rounded, color: Warna.aksen),
+              SizedBox(width: 10),
+              Text(
+                'Transaksi dibatalkan',
+                style: TextStyle(
+                    fontWeight: FontWeight.w800, color: Warna.aksen),
+              ),
+            ]),
+          ),
+        ],
+        const SizedBox(height: 12),
+        // StrukView menonjolkan Nomor Resi, Distrik/Kampung, Berat (kg) & NokenDivider
+        StrukView(t: t, m: m, namaPenerima: nama),
+        const SizedBox(height: 20),
+        FilledButton.icon(
+          onPressed: () => _bukaPanelCetak(context, m, nama),
+          icon: const Icon(Icons.print_rounded),
+          label: const Text('Cetak Thermal 58mm (ESC/POS)'),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: () => _salinTeksStruk(context, m, nama),
+          icon: const Icon(Icons.copy_rounded),
+          label: const Text('Salin Teks Struk (RawBT / SMS)'),
+        ),
+        const SizedBox(height: 10),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Selesai'),
+        ),
+      ]),
+    );
+  }
+}
+
+class _PanelCetakThermal extends StatefulWidget {
+  final Transaksi transaksi;
+  final MasterData master;
+  final String? namaPenerima;
+
+  const _PanelCetakThermal({
+    required this.transaksi,
+    required this.master,
+    this.namaPenerima,
+  });
+
+  @override
+  State<_PanelCetakThermal> createState() => _PanelCetakThermalState();
+}
+
+class _PanelCetakThermalState extends State<_PanelCetakThermal> {
+  final _host = TextEditingController();
+  final _port = TextEditingController();
+  bool _inisial = false;
+  bool _mencetak = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_inisial) {
+      final s = AppScope.of(context);
+      _host.text = s.printerHost;
+      _port.text = '${s.printerPort}';
+      _inisial = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _host.dispose();
+    _port.dispose();
+    super.dispose();
+  }
+
+  Future<void> _cetakLan() async {
+    final s = AppScope.of(context);
+    final host = _host.text.trim();
+    final port = int.tryParse(_port.text.trim()) ?? 9100;
+    if (host.isEmpty) {
+      tampilkanPesan(context, 'Masukkan IP printer Wi-Fi/LAN terlebih dahulu',
+          galat: true);
+      return;
+    }
+    setState(() => _mencetak = true);
+    try {
+      await s.aturPrinter(host, port);
+      final bytes = StrukThermal.buatBytesEscPos(
+        widget.transaksi,
+        widget.master,
+        namaPenerima: widget.namaPenerima,
+      );
+      await kirimEscPosKePrinter(host, port, bytes);
+      if (mounted) {
+        Navigator.pop(context);
+        tampilkanPesan(
+          context,
+          'Struk ESC/POS (${bytes.length} byte + QR) terkirim ke printer $host:$port',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _mencetak = false);
+        tampilkanPesan(context, 'Gagal mencetak ke printer: $e', galat: true);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final teks58 = StrukThermal.formatTeks58mm(
+      widget.transaksi,
+      widget.master,
+      namaPenerima: widget.namaPenerima,
+    );
+    final jmlByte = StrukThermal.buatBytesEscPos(
+      widget.transaksi,
+      widget.master,
+      namaPenerima: widget.namaPenerima,
+    ).length;
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          4,
+          16,
+          16 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                const Icon(Icons.print_rounded, color: Warna.honai),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Cetak Thermal 58mm (ESC/POS)',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                Lencana('$jmlByte B + QR', warna: Warna.honai),
+              ]),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _host,
+                    decoration: const InputDecoration(
+                      labelText: 'IP Printer Wi-Fi / LAN',
+                      hintText: '192.168.43.100',
+                    ),
+                    keyboardType: TextInputType.url,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _port,
+                    decoration: const InputDecoration(labelText: 'Port'),
+                    keyboardType: TextInputType.number,
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: _mencetak ? null : _cetakLan,
+                icon: _mencetak
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.send_to_mobile_rounded),
+                label: Text(
+                    _mencetak ? 'Mengirim ke Printer...' : 'Kirim ESC/POS ke Printer'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: teks58));
+                  if (context.mounted) {
+                    Navigator.pop(context);
+                    tampilkanPesan(
+                      context,
+                      'Teks struk 58mm disalin. Tempel ke RawBT (Bluetooth) atau SMS.',
+                    );
+                  }
+                },
+                icon: const Icon(Icons.bluetooth_rounded),
+                label: const Text('Salin Teks 58mm (Bluetooth RawBT / Offline)'),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Pratinjau Kertas 58mm (32 kolom):',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Warna.latar,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Warna.garis),
+                ),
+                child: SelectableText(
+                  teks58,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    height: 1.3,
+                    color: Warna.tinta,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

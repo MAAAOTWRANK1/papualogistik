@@ -1,0 +1,598 @@
+// Model data PapuaLogistik Digital dengan parsing defensif (FormatException
+// pada JSON rusak/tipe tidak cocok).
+
+/// Jenis barang: hasil bumi yang disetor warga, atau kebutuhan pokok
+/// yang dikirim ke toko kampung.
+enum JenisBarang { setor, pokok }
+
+/// Jenis transaksi yang dicatat agen.
+enum JenisTransaksi { setor, kirim }
+
+/// Status transaksi di cloud.
+enum StatusTransaksi { valid, dibatalkan }
+
+String _reqStr(Map<String, Object?> j, String k) {
+  final v = j[k];
+  if (v is String) return v;
+  throw FormatException('Field "$k" harus berupa string');
+}
+
+String? _optStr(Map<String, Object?> j, String k) {
+  final v = j[k];
+  if (v == null) return null;
+  if (v is String) return v;
+  throw FormatException('Field "$k" harus berupa string atau null');
+}
+
+int _reqInt(Map<String, Object?> j, String k) {
+  final v = j[k];
+  if (v is int) return v;
+  if (v is num && v.isFinite && v == v.truncateToDouble()) return v.toInt();
+  throw FormatException('Field "$k" harus berupa bilangan bulat');
+}
+
+double _reqDouble(Map<String, Object?> j, String k) {
+  final v = j[k];
+  if (v is num && v.isFinite) return v.toDouble();
+  throw FormatException('Field "$k" harus berupa angka valid');
+}
+
+bool _reqBool(Map<String, Object?> j, String k) {
+  final v = j[k];
+  if (v is bool) return v;
+  throw FormatException('Field "$k" harus berupa boolean');
+}
+
+List<Object?> _reqList(Map<String, Object?> j, String k) {
+  final v = j[k];
+  if (v is List) return v;
+  throw FormatException('Field "$k" harus berupa daftar');
+}
+
+Map<String, Object?> _asMap(Object? v, String k) {
+  if (v is Map) return v.cast<String, Object?>();
+  throw FormatException('Field "$k" harus berupa objek');
+}
+
+T _enum<T extends Enum>(List<T> values, Object? raw, String field) {
+  if (raw is! String) {
+    throw FormatException('Field "$field" harus berupa string enum');
+  }
+  for (final e in values) {
+    if (e.name == raw) return e;
+  }
+  throw FormatException('Nilai "$raw" tidak dikenal untuk field "$field"');
+}
+
+DateTime _dt(Map<String, Object?> j, String k) {
+  final s = _reqStr(j, k);
+  final d = DateTime.tryParse(s);
+  if (d == null) throw FormatException('Format tanggal "$k" tidak valid');
+  return d;
+}
+
+DateTime? _dtn(Map<String, Object?> j, String k) {
+  final s = _optStr(j, k);
+  if (s == null) return null;
+  final d = DateTime.tryParse(s);
+  if (d == null) throw FormatException('Format tanggal "$k" tidak valid');
+  return d;
+}
+
+bool _optBool(Map<String, Object?> j, String k, {bool defaultValue = true}) {
+  final v = j[k];
+  if (v == null) return defaultValue;
+  if (v is bool) return v;
+  throw FormatException('Field "$k" harus berupa boolean');
+}
+
+class Kampung {
+  final String id;
+  final String nama;
+  final String distrik;
+
+  /// Zona tarif 1 (dekat hub) sampai 3 (paling sulit dijangkau).
+  final int zona;
+
+  /// Status aktif untuk transaksi baru (non-aktif tetap terbaca untuk riwayat).
+  final bool aktif;
+
+  const Kampung(this.id, this.nama, this.distrik, this.zona,
+      {this.aktif = true});
+
+  Kampung copyWith({String? nama, String? distrik, int? zona, bool? aktif}) =>
+      Kampung(
+        id,
+        nama ?? this.nama,
+        distrik ?? this.distrik,
+        zona ?? this.zona,
+        aktif: aktif ?? this.aktif,
+      );
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'nama': nama,
+        'distrik': distrik,
+        'zona': zona,
+        'aktif': aktif,
+      };
+  factory Kampung.fromJson(Map<String, Object?> j) => Kampung(
+        _reqStr(j, 'id'),
+        _reqStr(j, 'nama'),
+        _reqStr(j, 'distrik'),
+        _reqInt(j, 'zona'),
+        aktif: _optBool(j, 'aktif'),
+      );
+}
+
+class Barang {
+  final String id;
+  final String nama;
+  final String satuan;
+  final double kgPerSatuan;
+
+  /// Harga per satuan (rupiah). Untuk setor: harga beli dari warga.
+  /// Untuk pokok: harga jual ke toko kampung.
+  final int harga;
+  final JenisBarang jenis;
+
+  /// Status aktif untuk transaksi baru (non-aktif tetap terbaca untuk riwayat).
+  final bool aktif;
+
+  const Barang(this.id, this.nama, this.satuan, this.kgPerSatuan, this.harga,
+      this.jenis,
+      {this.aktif = true});
+
+  Barang copyWith({
+    String? nama,
+    String? satuan,
+    double? kgPerSatuan,
+    int? harga,
+    JenisBarang? jenis,
+    bool? aktif,
+  }) =>
+      Barang(
+        id,
+        nama ?? this.nama,
+        satuan ?? this.satuan,
+        kgPerSatuan ?? this.kgPerSatuan,
+        harga ?? this.harga,
+        jenis ?? this.jenis,
+        aktif: aktif ?? this.aktif,
+      );
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'nama': nama,
+        'satuan': satuan,
+        'kgPerSatuan': kgPerSatuan,
+        'harga': harga,
+        'jenis': jenis.name,
+        'aktif': aktif,
+      };
+  factory Barang.fromJson(Map<String, Object?> j) => Barang(
+        _reqStr(j, 'id'),
+        _reqStr(j, 'nama'),
+        _reqStr(j, 'satuan'),
+        _reqDouble(j, 'kgPerSatuan'),
+        _reqInt(j, 'harga'),
+        _enum(JenisBarang.values, j['jenis'], 'jenis'),
+        aktif: _optBool(j, 'aktif'),
+      );
+}
+
+class Agen {
+  final String id;
+  final String nama;
+  final List<String> kampungIds;
+
+  /// Jika false, agen tidak dapat login/sinkron dan sesi lamanya dicabut.
+  final bool aktif;
+
+  const Agen(this.id, this.nama, this.kampungIds, {this.aktif = true});
+
+  Agen copyWith({String? nama, List<String>? kampungIds, bool? aktif}) => Agen(
+        id,
+        nama ?? this.nama,
+        kampungIds ?? this.kampungIds,
+        aktif: aktif ?? this.aktif,
+      );
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'nama': nama,
+        'kampungIds': kampungIds,
+        'aktif': aktif,
+      };
+  factory Agen.fromJson(Map<String, Object?> j) => Agen(
+        _reqStr(j, 'id'),
+        _reqStr(j, 'nama'),
+        _reqList(j, 'kampungIds').map((e) {
+          if (e is String) return e;
+          throw const FormatException('Item kampungIds harus string');
+        }).toList(),
+        aktif: _optBool(j, 'aktif'),
+      );
+}
+
+class Toko {
+  final String id;
+  final String nama;
+  final String kampungId;
+
+  /// Jika false, toko tidak dapat login/sinkron dan sesi lamanya dicabut.
+  final bool aktif;
+
+  const Toko(this.id, this.nama, this.kampungId, {this.aktif = true});
+
+  Toko copyWith({String? nama, String? kampungId, bool? aktif}) => Toko(
+        id,
+        nama ?? this.nama,
+        kampungId ?? this.kampungId,
+        aktif: aktif ?? this.aktif,
+      );
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'nama': nama,
+        'kampungId': kampungId,
+        'aktif': aktif,
+      };
+  factory Toko.fromJson(Map<String, Object?> j) => Toko(
+        _reqStr(j, 'id'),
+        _reqStr(j, 'nama'),
+        _reqStr(j, 'kampungId'),
+        aktif: _optBool(j, 'aktif'),
+      );
+}
+
+class Warga {
+  final String id;
+  final String nama;
+  final String kampungId;
+
+  /// Nomor HP opsional.
+  final String? hp;
+  final String agenId;
+  final DateTime dibuat;
+
+  const Warga({
+    required this.id,
+    required this.nama,
+    required this.kampungId,
+    required this.agenId,
+    required this.dibuat,
+    this.hp,
+  });
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'nama': nama,
+        'kampungId': kampungId,
+        'hp': hp,
+        'agenId': agenId,
+        'dibuat': dibuat.toIso8601String(),
+      };
+  factory Warga.fromJson(Map<String, Object?> j) => Warga(
+        id: _reqStr(j, 'id'),
+        nama: _reqStr(j, 'nama'),
+        kampungId: _reqStr(j, 'kampungId'),
+        hp: _optStr(j, 'hp'),
+        agenId: _reqStr(j, 'agenId'),
+        dibuat: _dt(j, 'dibuat'),
+      );
+}
+
+class ItemTransaksi {
+  final String barangId;
+  final double qty;
+
+  /// Harga per satuan saat transaksi dicatat (diverifikasi ulang oleh cloud).
+  final int harga;
+  const ItemTransaksi(this.barangId, this.qty, this.harga);
+
+  int get nilai => (qty * harga).round();
+
+  Map<String, Object?> toJson() =>
+      {'barangId': barangId, 'qty': qty, 'harga': harga};
+  factory ItemTransaksi.fromJson(Map<String, Object?> j) => ItemTransaksi(
+      _reqStr(j, 'barangId'), _reqDouble(j, 'qty'), _reqInt(j, 'harga'));
+}
+
+class Transaksi {
+  /// ID unik dari perangkat: kode agen + nomor urut + waktu + acak.
+  final String id;
+  final JenisTransaksi jenis;
+  final String agenId;
+  final String kampungId;
+  final String? wargaId;
+  final String? tokoId;
+  final List<ItemTransaksi> items;
+  final int tarifVersi;
+  final int tarif;
+  final DateTime dibuat;
+
+  /// Diisi cloud saat transaksi diterima (menjadi resmi).
+  final DateTime? diterimaCloud;
+  final StatusTransaksi status;
+  final String? batchId;
+  final DateTime? dibayar;
+
+  const Transaksi({
+    required this.id,
+    required this.jenis,
+    required this.agenId,
+    required this.kampungId,
+    required this.items,
+    required this.tarifVersi,
+    required this.tarif,
+    required this.dibuat,
+    this.wargaId,
+    this.tokoId,
+    this.diterimaCloud,
+    this.status = StatusTransaksi.valid,
+    this.batchId,
+    this.dibayar,
+  });
+
+  int get nilaiBarang => items.fold(0, (s, i) => s + i.nilai);
+
+  /// Setor: nilai yang dibayarkan ke warga (nilai barang dikurangi tarif angkut).
+  /// Kirim: tagihan ke toko (nilai barang ditambah tarif angkut).
+  int get total => jenis == JenisTransaksi.setor
+      ? nilaiBarang - tarif
+      : nilaiBarang + tarif;
+
+  /// Isi QR pada label kiriman.
+  String get kodeQr => 'PLG|${jenis.name}|$id|${tokoId ?? wargaId}';
+
+  Transaksi copyWith({
+    DateTime? diterimaCloud,
+    StatusTransaksi? status,
+    String? batchId,
+    DateTime? dibayar,
+  }) =>
+      Transaksi(
+        id: id,
+        jenis: jenis,
+        agenId: agenId,
+        kampungId: kampungId,
+        wargaId: wargaId,
+        tokoId: tokoId,
+        items: items,
+        tarifVersi: tarifVersi,
+        tarif: tarif,
+        dibuat: dibuat,
+        diterimaCloud: diterimaCloud ?? this.diterimaCloud,
+        status: status ?? this.status,
+        batchId: batchId ?? this.batchId,
+        dibayar: dibayar ?? this.dibayar,
+      );
+
+  /// Versi bersih untuk disimpan cloud (mengabaikan field milik server dari klien).
+  Transaksi sanitasiMasukCloud(DateTime diterimaPada) => Transaksi(
+        id: id,
+        jenis: jenis,
+        agenId: agenId,
+        kampungId: kampungId,
+        wargaId: jenis == JenisTransaksi.setor ? wargaId : null,
+        tokoId: jenis == JenisTransaksi.kirim ? tokoId : null,
+        items: items,
+        tarifVersi: tarifVersi,
+        tarif: tarif,
+        dibuat: dibuat,
+        diterimaCloud: diterimaPada,
+        status: StatusTransaksi.valid,
+        batchId: null,
+        dibayar: null,
+      );
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'jenis': jenis.name,
+        'agenId': agenId,
+        'kampungId': kampungId,
+        'wargaId': wargaId,
+        'tokoId': tokoId,
+        'items': items.map((e) => e.toJson()).toList(),
+        'tarifVersi': tarifVersi,
+        'tarif': tarif,
+        'dibuat': dibuat.toIso8601String(),
+        'diterimaCloud': diterimaCloud?.toIso8601String(),
+        'status': status.name,
+        'batchId': batchId,
+        'dibayar': dibayar?.toIso8601String(),
+      };
+  factory Transaksi.fromJson(Map<String, Object?> j) => Transaksi(
+        id: _reqStr(j, 'id'),
+        jenis: _enum(JenisTransaksi.values, j['jenis'], 'jenis'),
+        agenId: _reqStr(j, 'agenId'),
+        kampungId: _reqStr(j, 'kampungId'),
+        wargaId: _optStr(j, 'wargaId'),
+        tokoId: _optStr(j, 'tokoId'),
+        items: _reqList(j, 'items')
+            .map((e) => ItemTransaksi.fromJson(_asMap(e, 'items[]')))
+            .toList(),
+        tarifVersi: _reqInt(j, 'tarifVersi'),
+        tarif: _reqInt(j, 'tarif'),
+        dibuat: _dt(j, 'dibuat'),
+        diterimaCloud: _dtn(j, 'diterimaCloud'),
+        status: j['status'] == null
+            ? StatusTransaksi.valid
+            : _enum(StatusTransaksi.values, j['status'], 'status'),
+        batchId: _optStr(j, 'batchId'),
+        dibayar: _dtn(j, 'dibayar'),
+      );
+}
+
+/// Alasan barang tidak memenuhi standar.
+const alasanTidakStandar = [
+  'Jumlah kurang',
+  'Barang rusak',
+  'Kemasan basah',
+  'Salah barang',
+];
+
+class Konfirmasi {
+  final String id;
+  final String kirimanId;
+  final String tokoId;
+  final bool sesuaiStandar;
+  final List<String> alasan;
+  final DateTime dipindai;
+
+  const Konfirmasi({
+    required this.id,
+    required this.kirimanId,
+    required this.tokoId,
+    required this.sesuaiStandar,
+    required this.dipindai,
+    this.alasan = const [],
+  });
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'kirimanId': kirimanId,
+        'tokoId': tokoId,
+        'sesuaiStandar': sesuaiStandar,
+        'alasan': alasan,
+        'dipindai': dipindai.toIso8601String(),
+      };
+  factory Konfirmasi.fromJson(Map<String, Object?> j) => Konfirmasi(
+        id: _reqStr(j, 'id'),
+        kirimanId: _reqStr(j, 'kirimanId'),
+        tokoId: _reqStr(j, 'tokoId'),
+        sesuaiStandar: _reqBool(j, 'sesuaiStandar'),
+        alasan: (j['alasan'] as List? ?? const []).map((e) {
+          if (e is String) return e;
+          throw const FormatException('Item alasan harus string');
+        }).toList(),
+        dipindai: _dt(j, 'dipindai'),
+      );
+}
+
+/// Koreksi atas transaksi yang sudah tersinkron.
+class Pembatalan {
+  final String id;
+  final String transaksiId;
+  final String alasan;
+  final String olehAgen;
+  final DateTime dibuat;
+
+  const Pembatalan({
+    required this.id,
+    required this.transaksiId,
+    required this.alasan,
+    required this.olehAgen,
+    required this.dibuat,
+  });
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'transaksiId': transaksiId,
+        'alasan': alasan,
+        'olehAgen': olehAgen,
+        'dibuat': dibuat.toIso8601String(),
+      };
+  factory Pembatalan.fromJson(Map<String, Object?> j) => Pembatalan(
+        id: _reqStr(j, 'id'),
+        transaksiId: _reqStr(j, 'transaksiId'),
+        alasan: _reqStr(j, 'alasan'),
+        olehAgen: _reqStr(j, 'olehAgen'),
+        dibuat: _dt(j, 'dibuat'),
+      );
+}
+
+enum StatusBatch { menunggu, disetujui, dibayar }
+
+class BatchPembayaran {
+  final String id;
+  final DateTime tanggal;
+  final List<String> transaksiIds;
+  final int total;
+  final StatusBatch status;
+  final String? penyetuju;
+  final DateTime? dibayar;
+
+  const BatchPembayaran({
+    required this.id,
+    required this.tanggal,
+    required this.transaksiIds,
+    required this.total,
+    this.status = StatusBatch.menunggu,
+    this.penyetuju,
+    this.dibayar,
+  });
+
+  BatchPembayaran copyWith(
+          {StatusBatch? status, String? penyetuju, DateTime? dibayar}) =>
+      BatchPembayaran(
+        id: id,
+        tanggal: tanggal,
+        transaksiIds: transaksiIds,
+        total: total,
+        status: status ?? this.status,
+        penyetuju: penyetuju ?? this.penyetuju,
+        dibayar: dibayar ?? this.dibayar,
+      );
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'tanggal': tanggal.toIso8601String(),
+        'transaksiIds': transaksiIds,
+        'total': total,
+        'status': status.name,
+        'penyetuju': penyetuju,
+        'dibayar': dibayar?.toIso8601String(),
+      };
+  factory BatchPembayaran.fromJson(Map<String, Object?> j) => BatchPembayaran(
+        id: _reqStr(j, 'id'),
+        tanggal: _dt(j, 'tanggal'),
+        transaksiIds: _reqList(j, 'transaksiIds').map((e) {
+          if (e is String) return e;
+          throw const FormatException('Item transaksiIds harus string');
+        }).toList(),
+        total: _reqInt(j, 'total'),
+        status: _enum(StatusBatch.values, j['status'], 'status'),
+        penyetuju: _optStr(j, 'penyetuju'),
+        dibayar: _dtn(j, 'dibayar'),
+      );
+}
+
+/// Log audit: hanya bisa ditambah.
+class LogAudit {
+  final DateTime waktu;
+  final String siapa;
+  final String aksi;
+  final String detail;
+  final String? perangkat;
+
+  const LogAudit(this.waktu, this.siapa, this.aksi, this.detail,
+      [this.perangkat]);
+
+  Map<String, Object?> toJson() => {
+        'waktu': waktu.toIso8601String(),
+        'siapa': siapa,
+        'aksi': aksi,
+        'detail': detail,
+        'perangkat': perangkat,
+      };
+  factory LogAudit.fromJson(Map<String, Object?> j) => LogAudit(
+      _dt(j, 'waktu'),
+      _reqStr(j, 'siapa'),
+      _reqStr(j, 'aksi'),
+      _reqStr(j, 'detail'),
+      _optStr(j, 'perangkat'));
+}
+
+/// Satu catatan dalam antrean kirim (outbox) perangkat.
+class CatatanSinkron {
+  final String id;
+  final String tipe;
+  final Map<String, Object?> data;
+  const CatatanSinkron(this.id, this.tipe, this.data);
+
+  Map<String, Object?> toJson() => {'id': id, 'tipe': tipe, 'data': data};
+  factory CatatanSinkron.fromJson(Map<String, Object?> j) => CatatanSinkron(
+      _reqStr(j, 'id'), _reqStr(j, 'tipe'), _asMap(j['data'], 'data'));
+}

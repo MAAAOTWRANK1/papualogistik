@@ -1,0 +1,19 @@
+# Dart / Flutter
+.dart_tool/
+.packages
+build/
+pubspec.lock
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+*.log
+
+# Local database / runtime artifacts
+*.db
+*.sqlite
+*.sqlite3
+*.bak.*
+server/data/
+.env*

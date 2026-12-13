@@ -1,0 +1,403 @@
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:papua_core/papua_core.dart';
+import 'package:papualogistik_server/server.dart';
+import 'package:shelf/shelf_io.dart' as io;
+import 'package:test/test.dart';
+
+void main() {
+  late HttpServer cloudSrv, hubSrv;
+  late CloudService cloud;
+  late HubService hub;
+  late HttpCloudApi hubUpstream;
+
+  setUp(() async {
+    cloud = CloudService(buatDataContoh(DateTime.now()));
+    cloudSrv = await io.serve(ruteCloud(cloud, kunci: 'rahasia'), 'localhost', 0);
+    hubUpstream =
+        HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
+    hub = HubService(
+      'HUB-T',
+      hubUpstream,
+      buatUpstream: (sesi) =>
+          hubUpstream.denganSesi(sesi?.token, sesi?.perangkatId),
+    );
+    hubSrv = await io.serve(ruteHub(hub, kunci: 'rahasia'), 'localhost', 0);
+  });
+  tearDown(() async {
+    hubUpstream.close();
+    await hubSrv.close(force: true);
+    await cloudSrv.close(force: true);
+  });
+
+  test('alur lengkap lewat HTTP: login PIN -> hub -> cloud -> batch bayar',
+      () async {
+    final kantorApi =
+        HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
+    final agenViaHub =
+        HttpCloudApi('http://localhost:${hubSrv.port}', kunci: 'rahasia');
+    addTearDown(() {
+      kantorApi.close();
+      agenViaHub.close();
+    });
+
+    // Login PIN Kantor & Agen
+    final sesiKantor = await kantorApi.masuk(
+      peran: Peran.kantor,
+      pemilikId: 'KANTOR',
+      perangkatId: 'HP-KANTOR',
+      pin: pinDemoDefault,
+    );
+    kantorApi.aturSesi(
+        token: sesiKantor.token, idPerangkat: sesiKantor.perangkatId);
+
+    final sesiAgen = await agenViaHub.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP1',
+      pin: pinDemoDefault,
+    );
+    agenViaHub.aturSesi(
+        token: sesiAgen.token, idPerangkat: sesiAgen.perangkatId);
+
+    final m = await kantorApi.master();
+    final items = [ItemTransaksi('kopi', 2, 55000)];
+    final t = Transaksi(
+      id: 'AG01-99999-TEST',
+      jenis: JenisTransaksi.setor,
+      agenId: 'AG01',
+      kampungId: 'K01',
+      wargaId: 'W-AG01-0002',
+      items: items,
+      tarifVersi: m.tarif.versi,
+      tarif: m.tarif.hitung(items, m.barangById, m.kampungById['K01']!).total,
+      dibuat: DateTime.now(),
+    );
+    final req = SyncRequest(
+        perangkatId: 'HP1',
+        peran: Peran.agen,
+        pemilikId: 'AG01',
+        catatan: [CatatanSinkron(t.id, 'transaksi', t.toJson())],
+        waktuPerangkat: DateTime.now());
+    final r = await agenViaHub.sinkron(req);
+    expect(r.tujuan, 'hub');
+    expect(cloud.state.transaksi.containsKey(t.id), isFalse);
+    expect(await hub.teruskan(), 1);
+    expect(cloud.state.transaksi.containsKey(t.id), isTrue);
+
+    final b = await kantorApi.buatBatch('Keuangan');
+    expect(b.transaksiIds, contains(t.id));
+    await kantorApi.setujuiBatch(b.id, 'Kepala Keuangan');
+    final dibayar = await kantorApi.bayarBatch(b.id, 'Keuangan');
+    expect(dibayar.status, StatusBatch.dibayar);
+    final d = await kantorApi.dashboard();
+    expect(d.mov, hasLength(5));
+    expect(await kantorApi.audit(batas: 5), hasLength(5));
+  });
+
+  test('keamanan HTTP: tanpa sesi ditolak 401, spoofing peran/perangkat ditolak 403',
+      () async {
+    final tanpaKunci = HttpCloudApi('http://localhost:${cloudSrv.port}');
+    final agenApi =
+        HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
+    addTearDown(() {
+      tanpaKunci.close();
+      agenApi.close();
+    });
+
+    // Tanpa kunci API ditolak
+    expect(tanpaKunci.master(), throwsA(isA<ApiException>()));
+
+    // Tanpa login PIN ditolak 401 saat akses dashboard/sinkron
+    expect(agenApi.dashboard(), throwsA(isA<ApiException>()));
+
+    // Login sebagai agen AG01
+    final sesiAgen = await agenApi.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP-AG01',
+      pin: pinDemoDefault,
+    );
+    agenApi.aturSesi(token: sesiAgen.token, idPerangkat: sesiAgen.perangkatId);
+
+    // Agen tidak boleh mengakses rute Kantor (dashboard / CRUD master) -> 403
+    expect(agenApi.dashboard(), throwsA(isA<ApiException>()));
+    expect(
+      agenApi.simpanKampung(
+          const Kampung('K99', 'Palsu', 'Palsu', 1), 'Peretas'),
+      throwsA(isA<ApiException>()),
+    );
+
+    // Spoofing pemilikId (AG01 mencoba kirim atas nama AG02) ditolak 403
+    expect(
+      agenApi.sinkron(SyncRequest(
+        perangkatId: 'HP-AG01',
+        peran: Peran.agen,
+        pemilikId: 'AG02',
+        catatan: const [],
+        waktuPerangkat: DateTime.now(),
+      )),
+      throwsA(isA<ApiException>()),
+    );
+
+    // Token valid tapi header X-Perangkat-Id dipalsukan -> 401
+    final spoofDev = await http.get(
+      Uri.parse('http://localhost:${cloudSrv.port}/dashboard'),
+      headers: {
+        'x-api-key': 'rahasia',
+        'authorization': 'Bearer ${sesiAgen.token}',
+        'x-perangkat-id': 'HP-LAIN',
+      },
+    );
+    expect(spoofDev.statusCode, 401);
+  });
+
+  test('CRUD Master Data & atur PIN perangkat lewat HTTP (khusus Kantor)',
+      () async {
+    final kantorApi =
+        HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
+    addTearDown(kantorApi.close);
+
+    final sesi = await kantorApi.masuk(
+      peran: Peran.kantor,
+      pemilikId: 'KANTOR',
+      perangkatId: 'HP-KANTOR',
+      pin: pinDemoDefault,
+    );
+    kantorApi.aturSesi(token: sesi.token, idPerangkat: sesi.perangkatId);
+
+    // JSON tipe salah dijawab 400 bukan 500
+    final badRes = await http.post(
+      Uri.parse('http://localhost:${cloudSrv.port}/tarif'),
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': 'rahasia',
+        'authorization': 'Bearer ${sesi.token}',
+        'x-perangkat-id': sesi.perangkatId,
+      },
+      body: '{"biayaTetap":"bukan-angka","perKg":{},"oleh":"Admin"}',
+    );
+    expect(badRes.statusCode, 400);
+
+    // Tambah kampung, barang, agen, toko, lalu set PIN agen baru
+    await kantorApi.simpanKampung(
+      const Kampung('K10', 'Wamena', 'Wamena', 1),
+      'Admin Kantor',
+    );
+    await kantorApi.simpanBarang(
+      const Barang('madu', 'Madu Baliem', 'botol', 0.5, 110000, JenisBarang.setor),
+      'Admin Kantor',
+    );
+    await kantorApi.simpanAgen(
+      const Agen('AG09', 'Lukas Murib', ['K10']),
+      'Admin Kantor',
+    );
+    await kantorApi.simpanToko(
+      const Toko('TK09', 'Kios Honai', 'K10'),
+      'Admin Kantor',
+    );
+    await kantorApi.aturPinPerangkat(
+      peran: Peran.agen,
+      pemilikId: 'AG09',
+      pinBaru: '778899',
+      oleh: 'Admin Kantor',
+    );
+
+    final m = await kantorApi.master();
+    expect(m.kampungById['K10']?.nama, 'Wamena');
+    expect(m.barangById['madu']?.harga, 110000);
+    expect(m.agenById['AG09']?.nama, 'Lukas Murib');
+    expect(m.tokoById['TK09']?.nama, 'Kios Honai');
+
+    // Agen baru langsung bisa masuk dengan PIN yang baru diatur Kantor
+    final sesiBaru = await kantorApi.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG09',
+      perangkatId: 'HP-AG09',
+      pin: '778899',
+    );
+    expect(sesiBaru.pemilikId, 'AG09');
+  });
+
+  test('persistensi Hub ke disk dan pemulihan setelah restart', () async {
+    final dir = Directory.systemTemp.createTempSync('plg_hub_test_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/hub.json');
+    final base =
+        HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
+    addTearDown(base.close);
+
+    final h1 = muatHubState(
+      file,
+      id: 'HUB-DISK',
+      upstream: base,
+      buatUpstream: (s) => base.denganSesi(s?.token, s?.perangkatId),
+    );
+    await h1.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP-AG01',
+      pin: pinDemoDefault,
+    );
+    final m = await base.master();
+    final items = [ItemTransaksi('kopi', 2, 55000)];
+    final t = Transaksi(
+      id: 'AG01-88888-DISK',
+      jenis: JenisTransaksi.setor,
+      agenId: 'AG01',
+      kampungId: 'K01',
+      wargaId: 'W-AG01-0002',
+      items: items,
+      tarifVersi: m.tarif.versi,
+      tarif: m.tarif.hitung(items, m.barangById, m.kampungById['K01']!).total,
+      dibuat: DateTime.now(),
+    );
+    await h1.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: [CatatanSinkron(t.id, 'transaksi', t.toJson())],
+      waktuPerangkat: DateTime.now(),
+    ));
+    simpanHubState(file, h1);
+
+    final h2 = muatHubState(
+      file,
+      id: 'HUB-DISK',
+      upstream: base,
+      buatUpstream: (s) => base.denganSesi(s?.token, s?.perangkatId),
+    );
+    expect(h2.jumlahAntrean, 1);
+    expect(await h2.teruskan(), 1);
+    expect(cloud.state.transaksi.containsKey(t.id), isTrue);
+  });
+
+  test('Fase 3 HTTP: ekspor CSV, backup/restore, pra-restore disk, & soft-delete',
+      () async {
+    final kantorApi =
+        HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
+    final agenApi =
+        HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
+    addTearDown(() {
+      kantorApi.close();
+      agenApi.close();
+    });
+
+    final sesiKantor = await kantorApi.masuk(
+      peran: Peran.kantor,
+      pemilikId: 'KANTOR',
+      perangkatId: 'HP-KANTOR',
+      pin: pinDemoDefault,
+    );
+    kantorApi.aturSesi(
+        token: sesiKantor.token, idPerangkat: sesiKantor.perangkatId);
+
+    final sesiAgen = await agenApi.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP-AG01',
+      pin: pinDemoDefault,
+    );
+    agenApi.aturSesi(token: sesiAgen.token, idPerangkat: sesiAgen.perangkatId);
+
+    // 1. Ekspor CSV hanya boleh untuk Kantor (Agen ditolak 403)
+    await expectLater(
+      agenApi.eksporCsv(JenisLaporan.transaksi),
+      throwsA(isA<ApiException>()),
+    );
+    final csv = await kantorApi.eksporCsv(JenisLaporan.transaksi);
+    expect(csv, contains('ID Transaksi'));
+    final csvMov = await kantorApi.eksporCsv(JenisLaporan.mov);
+    expect(csvMov, contains('M1'));
+
+    // 2. Backup & Restore lewat HTTP (Agen ditolak 403, Kantor berhasil & sesi tetap aktif)
+    await expectLater(
+      agenApi.buatBackup('Peretas'),
+      throwsA(isA<ApiException>()),
+    );
+    final snap = await kantorApi.buatBackup('Admin Kantor');
+    expect(snap.checksumValid, isTrue);
+    expect(snap.data['sesi'], isEmpty);
+
+    await kantorApi.simpanKampung(
+      const Kampung('K98', 'Sementara', 'Sementara', 1),
+      'Admin Kantor',
+    );
+    expect((await kantorApi.master()).kampungById.containsKey('K98'), isTrue);
+
+    final hasilRestore =
+        await kantorApi.pulihkanBackup(snap, 'Admin Kantor');
+    expect(hasilRestore.transaksi, snap.ringkasan.transaksi);
+    expect((await kantorApi.master()).kampungById.containsKey('K98'), isFalse);
+
+    // 3. Soft-delete Agen langsung mencabut sesi aktif AG01 lewat HTTP
+    final sesiAgen2 = await agenApi.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP-AG01',
+      pin: pinDemoDefault,
+    );
+    agenApi.aturSesi(token: sesiAgen2.token, idPerangkat: sesiAgen2.perangkatId);
+    final ag01 = (await kantorApi.master()).agenById['AG01']!;
+    await kantorApi.simpanAgen(ag01.copyWith(aktif: false), 'Admin Kantor');
+
+    await expectLater(
+      agenApi.sinkron(SyncRequest(
+        perangkatId: 'HP-AG01',
+        peran: Peran.agen,
+        pemilikId: 'AG01',
+        catatan: const [],
+        waktuPerangkat: DateTime.now(),
+      )),
+      throwsA(isA<ApiException>()),
+    );
+
+    // 4. Salinan pengaman pra-restore di disk membuat file .bak.<timestamp>
+    final dir = Directory.systemTemp.createTempSync('plg_bak_test_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final berkas = File('${dir.path}/cloud.json');
+    simpanState(berkas, cloud.state);
+    final bak = cadangkanFileSebelumRestore(berkas);
+    expect(bak, isNotNull);
+    expect(bak!.existsSync(), isTrue);
+
+    // 5. Hub teruskan(): satu perangkat dicabut (401) tidak memblokir perangkat lain
+    final ag02ViaHub =
+        HttpCloudApi('http://localhost:${hubSrv.port}', kunci: 'rahasia');
+    addTearDown(ag02ViaHub.close);
+    final sAg02 = await ag02ViaHub.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG02',
+      perangkatId: 'HP-AG02',
+      pin: pinDemoDefault,
+    );
+    ag02ViaHub.aturSesi(token: sAg02.token, idPerangkat: sAg02.perangkatId);
+    final m2 = await kantorApi.master();
+    final items2 = [ItemTransaksi('kopi', 2, 55000)];
+    final wAg02 = cloud.state.warga.values
+        .firstWhere((w) => w.agenId == 'AG02' && w.kampungId == 'K03');
+    final t2 = Transaksi(
+      id: 'AG02-77777-HUBISO',
+      jenis: JenisTransaksi.setor,
+      agenId: 'AG02',
+      kampungId: wAg02.kampungId,
+      wargaId: wAg02.id,
+      items: items2,
+      tarifVersi: m2.tarif.versi,
+      tarif: m2.tarif
+          .hitung(items2, m2.barangById, m2.kampungById[wAg02.kampungId]!)
+          .total,
+      dibuat: DateTime.now(),
+    );
+    await ag02ViaHub.sinkron(SyncRequest(
+      perangkatId: 'HP-AG02',
+      peran: Peran.agen,
+      pemilikId: 'AG02',
+      catatan: [CatatanSinkron(t2.id, 'transaksi', t2.toJson())],
+      waktuPerangkat: DateTime.now(),
+    ));
+    expect(await hub.teruskan(), greaterThanOrEqualTo(1));
+    expect(cloud.state.transaksi.containsKey(t2.id), isTrue);
+  });
+}
