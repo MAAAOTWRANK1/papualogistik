@@ -1,0 +1,52 @@
+name: CI — PapuaLogistik QA/QC
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  core_and_server:
+    name: Dart Core & Server (Analyze + Test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Dart SDK
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Verify papua_core
+        working-directory: papua_core
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+
+      - name: Verify server (SQLite WAL, Auth, Estafet, Backup)
+        working-directory: server
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+
+  flutter_app:
+    name: Flutter Android App (Analyze + Test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Verify app
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
