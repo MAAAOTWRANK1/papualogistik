@@ -1,7 +1,7 @@
 name: papualogistik
 description: "PapuaLogistik Digital: aplikasi agen distribusi offline-first, konfirmasi toko kampung, dan dashboard koperasi."
 publish_to: 'none'
-version: 0.2.0+2
+version: 1.0.0+1
 
 environment:
   sdk: ^3.8.0

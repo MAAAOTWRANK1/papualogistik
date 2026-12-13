@@ -46,3 +46,10 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Release signing secrets & APK/AAB artifacts
+android/key.properties
+*.jks
+*.keystore
+*.apk
+*.aab

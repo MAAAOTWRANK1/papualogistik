@@ -10,15 +10,21 @@ pubspec.lock
 .DS_Store
 *.log
 
-# Local database / runtime artifacts
+# Local database & server runtime artifacts
+data/
+server/data/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 *.bak.*
-server/data/
 .env*
 
-# Android release signing secrets (WAJIB tidak pernah masuk Git)
+# Android release signing secrets & build outputs (WAJIB tidak pernah masuk Git)
+key.properties
 app/android/key.properties
 *.jks
 *.keystore
+*.apk
+*.aab
