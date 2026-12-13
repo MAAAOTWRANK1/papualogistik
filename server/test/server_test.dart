@@ -522,4 +522,108 @@ void main() {
     expect(snap.checksumValid, isTrue);
     expect(snap.dibuatOleh, 'AutoBackup');
   });
+
+  test('Fase 5: Migrasi otomatis cloud.json -> SQLite WAL mode & backup', () {
+    final dir = Directory.systemTemp.createTempSync('plg_sqlite_test_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+
+    final jsonLama = File('${dir.path}${Platform.pathSeparator}cloud.json');
+    final dbFile = File('${dir.path}${Platform.pathSeparator}papualogistik.db');
+    final stateAwal = buatDataContoh(DateTime(2026, 6, 1), denganRiwayat: true);
+    simpanState(jsonLama, stateAwal);
+    expect(jsonLama.existsSync(), isTrue);
+
+    // 1. Auto-migrasi dari cloud.json -> SQLite WAL + arsip cloud.json.migrated
+    final store = SqliteCloudStore(dbFile);
+    addTearDown(store.tutup);
+    expect(store.journalMode, 'wal');
+
+    final dimuat = store.muat(contoh: false, berkasJsonLama: jsonLama);
+    expect(dimuat.transaksi.length, stateAwal.transaksi.length);
+    expect(dimuat.warga.length, stateAwal.warga.length);
+    expect(jsonLama.existsSync(), isFalse);
+    expect(File('${jsonLama.path}.migrated').existsSync(), isTrue);
+
+    // 2. Buka ulang dari SQLite (persisten) & cek salinan pra-restore
+    final store2 = SqliteCloudStore(dbFile);
+    addTearDown(store2.tutup);
+    final ulang = store2.muat(contoh: false);
+    expect(ulang.transaksi.length, stateAwal.transaksi.length);
+    final bak = store2.cadangkanSebelumRestore();
+    expect(bak, isNotNull);
+    expect(bak!.existsSync(), isTrue);
+  });
+
+  test('Fase 5: QR Pairing (/pairing & parser), MediaFileStore, & POST /estafet',
+      () async {
+    // 1. Parser QR Pairing & ASCII QR
+    final payload = buatPayloadPairing('http://192.168.43.12:8080');
+    expect(parsePayloadPairing(payload), 'http://192.168.43.12:8080');
+    expect(parsePayloadPairing('http://192.168.43.12:8080/'),
+        'http://192.168.43.12:8080');
+    expect(parsePayloadPairing('bukan-url'), isNull);
+    expect(renderAsciiQr(payload), isNotEmpty);
+
+    // 2. Endpoint GET /pairing mengembalikan HTML dengan SVG QR
+    final pairRes =
+        await http.get(Uri.parse('http://localhost:${cloudSrv.port}/pairing'));
+    expect(pairRes.statusCode, 200);
+    expect(pairRes.body, contains('<svg'));
+    expect(pairRes.body, contains('PapuaLogistik Digital'));
+
+    // 3. MediaFileStore menyimpan JPEG valid ke folder media/
+    final mediaDir = Directory.systemTemp.createTempSync('plg_media_test_');
+    addTearDown(() => mediaDir.deleteSync(recursive: true));
+    final media = MediaFileStore(mediaDir);
+    final jpegB64 = base64Encode([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+    final nama = media.simpanBase64('AG01-TX-01', jpegB64);
+    expect(nama, 'AG01-TX-01.jpg');
+    expect(File('${mediaDir.path}${Platform.pathSeparator}$nama').existsSync(),
+        isTrue);
+    expect(media.simpanBase64('BAD', base64Encode([1, 2, 3, 4])), isNull);
+
+    // 4. POST /estafet meneruskan paket .plg milik AG01 lewat sesi Admin Kantor
+    final kantorApi =
+        HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
+    addTearDown(kantorApi.close);
+    final sesiKantor = await kantorApi.masuk(
+      peran: Peran.kantor,
+      pemilikId: 'KANTOR',
+      perangkatId: 'HP-KANTOR',
+      pin: pinDemoDefault,
+    );
+    kantorApi.aturSesi(
+        token: sesiKantor.token, idPerangkat: sesiKantor.perangkatId);
+
+    final m = await kantorApi.master();
+    final wAg01 =
+        cloud.state.warga.values.firstWhere((w) => w.agenId == 'AG01');
+    final items = [ItemTransaksi('kopi', 2, 55000)];
+    final t = Transaksi(
+      id: 'AG01-88888-ESTAFET-HTTP',
+      jenis: JenisTransaksi.setor,
+      agenId: 'AG01',
+      kampungId: wAg01.kampungId,
+      wargaId: wAg01.id,
+      items: items,
+      tarifVersi: m.tarif.versi,
+      tarif: m.tarif
+          .hitung(items, m.barangById, m.kampungById[wAg01.kampungId]!)
+          .total,
+      dibuat: DateTime.now(),
+      gps: const KoordinatGps(lat: -4.09, lng: 138.94, akurasi: 10),
+    );
+    final paket = PaketEstafet.buat(
+      idPaket: 'PLG-AG01-HTTP',
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      dibuatPada: DateTime.now(),
+      catatan: [CatatanSinkron(t.id, 'transaksi', t.toJson())],
+    );
+    final r1 = await kantorApi.teruskanEstafet(paket, 'Admin Kantor');
+    expect(r1.diterima, [t.id]);
+    final r2 = await kantorApi.teruskanEstafet(paket, 'Admin Kantor');
+    expect(r2.duplikat, [t.id]);
+  });
 }

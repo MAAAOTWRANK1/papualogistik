@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../umum/menu_pengaturan.dart';
@@ -5,6 +8,7 @@ import '../umum/widgets.dart';
 import 'audit_tab.dart';
 import 'bayar_tab.dart';
 import 'kirim_tab.dart';
+import 'laporan_pdf.dart';
 import 'mov_tab.dart';
 import 'tarif_tab.dart';
 
@@ -27,6 +31,28 @@ class _KantorHomeState extends State<KantorHome> {
     (Icons.tune_rounded, 'Master'),
   ];
 
+  Future<void> _imporEstafetKantor() async {
+    final s = AppScope.of(context);
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.any);
+      if (files.isEmpty) return;
+      final isi = utf8.decode(await files.first.readAsBytes());
+      if (isi.trim().isEmpty) return;
+      final res = await s.imporPaketEstafet(isi);
+      if (mounted) {
+        tampilkanPesan(
+          context,
+          'Estafet diimpor: ${res.diterima.length} diterima, ${res.duplikat.length} duplikat.',
+          galat: res.ditolak.isNotEmpty,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        tampilkanPesan(context, 'Gagal impor paket .plg: $e', galat: true);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final lebar = MediaQuery.sizeOf(context).width >= 840;
@@ -41,6 +67,16 @@ class _KantorHomeState extends State<KantorHome> {
       appBar: AppBar(
         title: const Text('Kantor Koperasi'),
         actions: [
+          IconButton(
+            tooltip: 'Cetak / Bagikan Laporan Rekap PDF',
+            icon: const Icon(Icons.picture_as_pdf_rounded),
+            onPressed: () => cetakAtauBagikanLaporanPdf(context),
+          ),
+          IconButton(
+            tooltip: 'Impor Paket Estafet (.plg)',
+            icon: const Icon(Icons.file_open_rounded),
+            onPressed: _imporEstafetKantor,
+          ),
           IconButton(
             tooltip: 'Master Data & PIN Perangkat',
             icon: const Icon(Icons.storage_rounded),

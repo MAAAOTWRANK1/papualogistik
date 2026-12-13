@@ -1,5 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:papua_core/papua_core.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../state/app_state.dart';
 import 'widgets.dart';
@@ -16,6 +23,68 @@ class SinkronScreen extends StatelessWidget {
       tampilkanPesan(context, h.ringkas, galat: h.ditolak.isNotEmpty);
     } on SinkronGagal catch (e) {
       if (context.mounted) tampilkanPesan(context, e.pesan, galat: true);
+    }
+  }
+
+  Future<void> _eksporEstafet(BuildContext context) async {
+    final s = AppScope.of(context);
+    try {
+      final paket = s.buatPaketEstafet();
+      final konten = paket.encode();
+      if (kIsWeb) {
+        if (context.mounted) {
+          tampilkanPesan(
+            context,
+            'Paket ${paket.idPaket} (${paket.catatan.length} catatan) dibuat.',
+          );
+        }
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/${paket.idPaket}.plg');
+      await file.writeAsString(konten, flush: true);
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'application/json')],
+          subject: 'Paket Estafet PapuaLogistik (${paket.pemilikId})',
+          text:
+              'Paket estafet ${paket.idPaket} berisi ${paket.catatan.length} catatan dari ${paket.pemilikId}. '
+              'Impor melalui menu Sinkron -> Impor Paket Estafet (.plg).',
+        ),
+      );
+      if (context.mounted) {
+        tampilkanPesan(
+          context,
+          'Paket estafet ${paket.idPaket}.plg siap dibagikan via Bluetooth / Quick Share / WhatsApp.',
+        );
+      }
+    } catch (e) {
+      if (context.mounted) tampilkanPesan(context, '$e', galat: true);
+    }
+  }
+
+  Future<void> _imporEstafet(BuildContext context) async {
+    final s = AppScope.of(context);
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.any);
+      if (files.isEmpty) return;
+      final isi = utf8.decode(await files.first.readAsBytes());
+      if (isi.trim().isEmpty) {
+        throw const SinkronGagal('Berkas .plg kosong atau tidak dapat dibaca.');
+      }
+      final res = await s.imporPaketEstafet(isi);
+      if (context.mounted) {
+        tampilkanPesan(
+          context,
+          'Estafet diteruskan: ${res.diterima.length} diterima, '
+          '${res.duplikat.length} duplikat, ${res.ditolak.length} ditolak.',
+          galat: res.ditolak.isNotEmpty,
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        tampilkanPesan(context, 'Gagal impor paket estafet: $e', galat: true);
+      }
     }
   }
 
@@ -56,6 +125,27 @@ class SinkronScreen extends StatelessWidget {
                   ? 'Sinkron (ambil data terbaru)'
                   : 'Kirim ${s.outbox.length} catatan'),
             ),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: s.sedangSinkron || s.outbox.isEmpty
+                      ? null
+                      : () => _eksporEstafet(context),
+                  icon: const Icon(Icons.ios_share_rounded, size: 18),
+                  label: const Text('Ekspor Estafet (.plg)'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed:
+                      s.sedangSinkron ? null : () => _imporEstafet(context),
+                  icon: const Icon(Icons.file_open_rounded, size: 18),
+                  label: const Text('Impor Estafet (.plg)'),
+                ),
+              ),
+            ]),
             if (demo) ...[
               const SizedBox(height: 8),
               OutlinedButton.icon(

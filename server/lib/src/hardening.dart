@@ -255,3 +255,32 @@ class StructuredFileLogger {
     }
   }
 }
+
+/// Penyimpanan berkas foto bukti lapangan di `data/media/` agar tidak membebani SQLite.
+class MediaFileStore {
+  final Directory direktoriMedia;
+
+  MediaFileStore(this.direktoriMedia);
+
+  static final _polaAman = RegExp(r'[^A-Za-z0-9_-]');
+
+  /// Menyimpan payload foto base64 tervalidasi ke `data/media/<id>.jpg` (atau `.png`).
+  /// Mengembalikan nama berkas tersimpan atau `null` bila payload tidak valid.
+  String? simpanBase64(String id, String fotoBase64) {
+    final bersih = sanitasiFotoBase64(fotoBase64);
+    if (bersih == null) return null;
+    try {
+      final bytes = base64Decode(bersih);
+      final ext = (bytes[0] == 0x89 && bytes[1] == 0x50) ? 'png' : 'jpg';
+      final safeId = id.replaceAll(_polaAman, '_');
+      if (safeId.isEmpty) return null;
+      direktoriMedia.createSync(recursive: true);
+      final nama = '$safeId.$ext';
+      final file = File('${direktoriMedia.path}${Platform.pathSeparator}$nama');
+      file.writeAsBytesSync(bytes, flush: true);
+      return nama;
+    } catch (_) {
+      return null;
+    }
+  }
+}

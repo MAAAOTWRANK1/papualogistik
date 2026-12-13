@@ -8,7 +8,7 @@ import 'package:shelf/shelf_io.dart' as io;
 
 /// Menjalankan server PapuaLogistik Digital di laptop lokal (Wi-Fi/Hotspot) atau cloud.
 ///
-///   # Operasional bersih (tanpa data dummy, persisten di data/cloud.json):
+///   # Operasional bersih (SQLite WAL di data/papualogistik.db, auto-migrasi dari data/cloud.json):
 ///   dart run bin/server.dart --mode cloud --port 8080
 ///
 ///   # Opsional menetapkan PIN Admin Kantor lewat env/argumen:
@@ -27,7 +27,8 @@ Future<void> main(List<String> args) async {
         defaultsTo: '0.0.0.0',
         help: 'Alamat bind (0.0.0.0 agar bisa diakses HP Android via Wi-Fi/Hotspot)')
     ..addOption('data',
-        help: 'Berkas JSON penyimpanan (default: data/cloud.json atau data/hub.json)')
+        help:
+            'Berkas penyimpanan (default: data/papualogistik.db untuk cloud, data/hub.json untuk hub)')
     ..addFlag('contoh',
         defaultsTo: false,
         help: 'Isi riwayat 30 hari data contoh bila berkas data belum ada')
@@ -41,7 +42,8 @@ Future<void> main(List<String> args) async {
         help: 'Kunci API opsional tambahan untuk melindungi jaringan lokal')
     ..addOption('pin-kantor',
         defaultsTo: Platform.environment['PLG_PIN_KANTOR'],
-        help: 'PIN Admin Kantor awal (4-8 digit, opsional; jika kosong bisa diklaim dari HP Kantor)')
+        help:
+            'PIN Admin Kantor awal (4-8 digit, opsional; jika kosong bisa diklaim dari HP Kantor)')
     ..addOption('cors',
         defaultsTo: Platform.environment['PLG_CORS_ORIGIN'],
         help: 'Daftar origin CORS dipisah koma (opsional)')
@@ -63,20 +65,44 @@ Future<void> main(List<String> args) async {
           .toList();
   final port = int.parse(a['port'] as String);
   final host = a['host'] as String;
+  final daftarLan = await _daftarAlamatLan(port);
+  final pairingUrl = daftarLan.isNotEmpty ? daftarLan.first : 'http://localhost:$port';
 
   if (a['mode'] == 'cloud') {
-    final berkas = File((a['data'] as String?) ?? 'data/cloud.json');
-    final dataDir = berkas.parent;
+    final dataArg = a['data'] as String?;
+    final berkasDb = File(
+      (dataArg == null || dataArg.trim().isEmpty)
+          ? 'data/papualogistik.db'
+          : (dataArg.endsWith('.json')
+              ? '${dataArg.substring(0, dataArg.length - 5)}.db'
+              : dataArg),
+    );
+    final berkasLegacyJson = File(
+      (dataArg != null && dataArg.endsWith('.json'))
+          ? dataArg
+          : '${berkasDb.parent.path}${Platform.pathSeparator}cloud.json',
+    );
+    final dataDir = berkasDb.parent;
     final logger = StructuredFileLogger(
         Directory('${dataDir.path}${Platform.pathSeparator}logs'));
     final rateLimiter = AuthRateLimiter();
-    final state = muatState(berkas, contoh: a['contoh'] as bool);
+
+    final sqliteStore = SqliteCloudStore(berkasDb);
+    final state = sqliteStore.muat(
+      contoh: a['contoh'] as bool,
+      berkasJsonLama: berkasLegacyJson,
+      onInfo: (msg) => stdout.writeln('[${DateTime.now()}] $msg'),
+    );
+    final mediaDir =
+        Directory('${dataDir.path}${Platform.pathSeparator}media');
+    final mediaStore = MediaFileStore(mediaDir);
     final cloud = CloudService(
       state,
       pinKantorEnv: pinKantor,
-      onChanged: () => simpanState(berkas, state),
+      onChanged: () => sqliteStore.simpan(state),
+      onSimpanMedia: mediaStore.simpanBase64,
     );
-    simpanState(berkas, state);
+    sqliteStore.simpan(state);
 
     // Auto-backup harian ke data/backups/ dengan retensi 14 hari.
     final backupDir =
@@ -84,8 +110,8 @@ Future<void> main(List<String> args) async {
     final autoBackup = AutoBackupManager(cloud, backupDir, retensiHari: 14);
     autoBackup.bersihkanBackupLama();
     autoBackup.mulaiJadwal(
-      onSukses: (f) => stdout
-          .writeln('[${DateTime.now()}] Auto-backup harian tersimpan: ${f.path}'),
+      onSukses: (f) => stdout.writeln(
+          '[${DateTime.now()}] Auto-backup harian tersimpan: ${f.path}'),
       onGalat: (e) =>
           stderr.writeln('[${DateTime.now()}] Gagal auto-backup harian: $e'),
     );
@@ -97,8 +123,10 @@ Future<void> main(List<String> args) async {
         corsOrigins: corsOrigins,
         rateLimiter: rateLimiter,
         logger: logger,
+        pairingUrl: pairingUrl,
+        pairingAlternatif: daftarLan,
         onBeforeRestore: () {
-          final bak = cadangkanFileSebelumRestore(berkas);
+          final bak = sqliteStore.cadangkanSebelumRestore();
           if (bak != null) {
             stdout.writeln(
                 '[${DateTime.now()}] Salinan pengaman pra-restore dibuat: ${bak.path}');
@@ -110,14 +138,16 @@ Future<void> main(List<String> args) async {
     );
     stdout.writeln(
         'Cloud PapuaLogistik v$versiServerDefault berjalan di http://${s.address.host}:${s.port}');
-    stdout.writeln('Penyimpanan persisten: ${berkas.absolute.path}');
+    stdout.writeln(
+        'Database SQLite (${sqliteStore.journalMode.toUpperCase()}): ${berkasDb.absolute.path}');
     stdout.writeln('Log harian: ${logger.direktoriLog.absolute.path}');
-    stdout.writeln('Auto-backup harian (retensi 14 hari): ${backupDir.absolute.path}');
+    stdout.writeln(
+        'Auto-backup harian (retensi 14 hari): ${backupDir.absolute.path}');
     final auth = await cloud.statusAuth();
     stdout.writeln(auth.kantorTerdaftar
         ? 'Proteksi PIN aktif: perangkat wajib masuk dengan PIN terdaftar.'
         : 'Pengaturan awal: buka aplikasi Android sebagai Kantor untuk membuat PIN Admin pertama.');
-    await _cetakAlamatLan(s.port);
+    _cetakInfoPairing(pairingUrl, daftarLan, s.port);
   } else {
     final up = a['upstream'] as String?;
     if (up == null || up.trim().isEmpty) {
@@ -141,20 +171,23 @@ Future<void> main(List<String> args) async {
     );
     simpanHubState(berkas, hub);
     final s = await io.serve(
-        ruteHub(
-          hub,
-          kunci: kunci,
-          corsOrigins: corsOrigins,
-          rateLimiter: rateLimiter,
-          logger: logger,
-        ),
-        host,
-        port);
+      ruteHub(
+        hub,
+        kunci: kunci,
+        corsOrigins: corsOrigins,
+        rateLimiter: rateLimiter,
+        logger: logger,
+        pairingUrl: pairingUrl,
+        pairingAlternatif: daftarLan,
+      ),
+      host,
+      port,
+    );
     stdout.writeln(
         'Hub ${hub.id} berjalan di http://${s.address.host}:${s.port}, meneruskan ke $up setiap ${a['interval']} detik');
     stdout.writeln(
         'Penyimpanan antrean hub persisten: ${berkas.absolute.path} (antrean saat ini: ${hub.jumlahAntrean})');
-    await _cetakAlamatLan(s.port);
+    _cetakInfoPairing(pairingUrl, daftarLan, s.port);
     final detik = int.parse(a['interval'] as String);
     Timer.periodic(Duration(seconds: detik < 5 ? 5 : detik), (_) async {
       if (hub.sedangMeneruskan) return;
@@ -171,23 +204,41 @@ Future<void> main(List<String> args) async {
   }
 }
 
-/// Menampilkan IP lokal (Wi-Fi / Hotspot) laptop agar mudah dimasukkan di HP Android.
-Future<void> _cetakAlamatLan(int port) async {
+/// Mengembalikan daftar URL LAN IPv4 laptop, memprioritaskan subnet Hotspot/Wi-Fi.
+Future<List<String>> _daftarAlamatLan(int port) async {
   try {
     final ifaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4, includeLoopback: false);
-    final urls = <String>[];
+    final utama = <String>[];
+    final lain = <String>[];
     for (final iface in ifaces) {
       for (final addr in iface.addresses) {
-        urls.add('  - http://${addr.address}:$port (${iface.name})');
+        final url = 'http://${addr.address}:$port';
+        if (addr.address.startsWith('192.168.') ||
+            addr.address.startsWith('10.')) {
+          utama.add(url);
+        } else {
+          lain.add(url);
+        }
       }
     }
-    if (urls.isNotEmpty) {
-      stdout.writeln(
-          'Alamat yang bisa diakses dari HP Android di Wi-Fi/Hotspot yang sama:');
-      for (final u in urls) {
-        stdout.writeln(u);
-      }
+    return [...utama, ...lain];
+  } catch (_) {
+    return const [];
+  }
+}
+
+/// Mencetak daftar IP LAN, tautan `/pairing`, dan ASCII QR Code di terminal.
+void _cetakInfoPairing(String pairingUrl, List<String> daftarLan, int port) {
+  if (daftarLan.isNotEmpty) {
+    stdout.writeln(
+        'Alamat yang bisa diakses dari HP Android di Wi-Fi/Hotspot yang sama:');
+    for (final u in daftarLan) {
+      stdout.writeln('  - $u');
     }
-  } catch (_) {}
+  }
+  stdout.writeln('Halaman QR Pairing (browser laptop): http://localhost:$port/pairing');
+  stdout.writeln(
+      'Pindai QR Pairing berikut dari HP Android (Payload: ${buatPayloadPairing(pairingUrl)}):');
+  stdout.write(renderAsciiQr(buatPayloadPairing(pairingUrl)));
 }

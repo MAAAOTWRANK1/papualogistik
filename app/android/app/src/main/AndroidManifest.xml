@@ -3,10 +3,17 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Wajib untuk PindaiScreen (mobile_scanner QR) -->
+    <!-- Wajib untuk PindaiScreen (mobile_scanner QR) & Foto Bukti Lapangan -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature
         android:name="android.hardware.camera"
+        android:required="false" />
+
+    <!-- Opsional untuk koordinat GPS offline pada transaksi setor & konfirmasi toko -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-feature
+        android:name="android.hardware.location.gps"
         android:required="false" />
 
     <application

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:papua_core/papua_core.dart';
 
+import '../umum/bukti_lapangan.dart';
 import '../umum/widgets.dart';
 
 /// Toko menandai barang sesuai standar atau tidak. Sumber indikator
@@ -17,6 +18,8 @@ class KonfirmasiScreen extends StatefulWidget {
 class _KonfirmasiScreenState extends State<KonfirmasiScreen> {
   final _alasan = <String>{};
   bool? _sesuai;
+  String? _fotoBase64;
+  KoordinatGps? _gps;
 
   @override
   Widget build(BuildContext context) {
@@ -94,15 +97,25 @@ class _KonfirmasiScreenState extends State<KonfirmasiScreen> {
               ),
           ]),
         ],
+        const SizedBox(height: 12),
+        KartuBuktiLapangan(
+          fotoBase64: _fotoBase64,
+          gps: _gps,
+          onFotoChanged: (v) => setState(() => _fotoBase64 = v),
+          onGpsChanged: (v) => setState(() => _gps = v),
+        ),
         const SizedBox(height: 20),
         FilledButton(
           onPressed: _sesuai == null || (_sesuai == false && _alasan.isEmpty)
               ? null
               : () async {
                   await s.konfirmasi(
-                      kirimanId: widget.kirimanId,
-                      sesuai: _sesuai!,
-                      alasan: _alasan.toList());
+                    kirimanId: widget.kirimanId,
+                    sesuai: _sesuai!,
+                    alasan: _alasan.toList(),
+                    gps: _gps,
+                    fotoBase64: _fotoBase64,
+                  );
                   if (!context.mounted) return;
                   tampilkanPesan(
                       context, 'Penerimaan dicatat. Kirim saat sinkron.');

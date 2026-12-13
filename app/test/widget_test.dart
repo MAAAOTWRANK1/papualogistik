@@ -4,6 +4,8 @@ import 'package:papua_core/papua_core.dart';
 import 'package:papualogistik/data/local_store.dart';
 import 'package:papualogistik/state/app_state.dart';
 import 'package:papualogistik/ui/app.dart';
+import 'package:papualogistik/ui/kantor/laporan_pdf.dart';
+import 'package:papualogistik/ui/umum/setup_screen.dart';
 import 'package:sembast/sembast_memory.dart';
 
 Future<AppState> buatState() async {
@@ -189,5 +191,43 @@ void main() {
     expect(s.galatFatalTerakhir, isNotNull);
     expect(s.galatFatalTerakhir, isNot(contains('123456')));
     expect(s.galatFatalTerakhir, contains('[REDACTED]'));
+  });
+
+  test('Fase 5: QR Pairing parser, Paket Estafet (.plg), & Laporan Rekap PDF',
+      () async {
+    // 1. QR Pairing URL parser
+    expect(
+      parseQrPairingUrl('{"url":"http://192.168.43.10:8080"}'),
+      'http://192.168.43.10:8080',
+    );
+    expect(parseQrPairingUrl('tidak-valid'), isNull);
+
+    // 2. Ekspor & Impor Paket Estafet (.plg)
+    final s = await buatState();
+    await s.masukDenganPin(Peran.agen, 'AG01', pinDemoDefault);
+    final w = await s.daftarWarga(nama: 'Matius Wanimbo', kampungId: 'K01');
+    await s.catatTransaksi(
+      jenis: JenisTransaksi.setor,
+      kampungId: w.kampungId,
+      wargaId: w.id,
+      items: const [ItemTransaksi('kopi', 3, 55000)],
+      gps: const KoordinatGps(lat: -4.095, lng: 138.947, akurasi: 11),
+    );
+    final paket = s.buatPaketEstafet();
+    expect(paket.integritasValid, isTrue);
+    final res = await s.imporPaketEstafet(paket.encode());
+    expect(res.diterima.length, greaterThanOrEqualTo(2));
+
+    // 3. Pembuatan Laporan Rekap PDF valid (header %PDF-)
+    await s.masukDenganPin(Peran.kantor, 'KANTOR', pinDemoDefault);
+    final pdfBytes = await buatLaporanRekapPdf(
+      dashboard: await s.cloudApi.dashboard(),
+      master: await s.cloudApi.master(),
+      batch: await s.cloudApi.daftarBatch(),
+      harga: await s.cloudApi.laporanHarga(),
+      dicetakPada: s.now,
+    );
+    expect(pdfBytes.length, greaterThan(500));
+    expect(String.fromCharCodes(pdfBytes.take(5)), '%PDF-');
   });
 }

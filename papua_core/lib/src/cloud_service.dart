@@ -1,6 +1,7 @@
 import 'api.dart';
 import 'auth.dart';
 import 'ekspor.dart';
+import 'estafet.dart';
 import 'format.dart';
 import 'models.dart';
 import 'mutex.dart';
@@ -135,6 +136,10 @@ class CloudService implements CloudApi {
   /// Dipanggil setelah setiap perubahan data.
   final void Function()? onChanged;
 
+  /// Callback opsional penyimpanan foto bukti lapangan ke disk (`data/media/`)
+  /// agar blob foto tidak membebani ukuran database SQLite.
+  final String? Function(String id, String fotoBase64)? onSimpanMedia;
+
   /// Antrean kunci penulisan asinkron agar sinkronisasi serentak aman dari race condition.
   final AsyncMutex writeLock = AsyncMutex();
 
@@ -148,6 +153,7 @@ class CloudService implements CloudApi {
     this.state, {
     DateTime Function()? clock,
     this.onChanged,
+    this.onSimpanMedia,
     String? pinKantorEnv,
   })  : clock = clock ?? DateTime.now,
         _pinKantorEnvHash =
@@ -607,6 +613,52 @@ class CloudService implements CloudApi {
         return _respons(req, diterima, duplikat, ditolak, tunda);
       });
 
+  @override
+  Future<SyncResponse> teruskanEstafet(
+    PaketEstafet paket,
+    String kurirOleh,
+  ) async {
+    if (!paket.integritasValid) {
+      throw const ApiException(
+        'Checksum integritas paket estafet (.plg) tidak cocok',
+      );
+    }
+    if (paket.peran == Peran.agen) {
+      final a = state.agen.where((x) => x.id == paket.pemilikId).firstOrNull;
+      if (a == null || !a.aktif) {
+        throw ApiException(
+          'Agen asal paket (${paket.pemilikId}) tidak terdaftar atau non-aktif',
+          statusCode: 403,
+        );
+      }
+    } else if (paket.peran == Peran.toko) {
+      final t = state.toko.where((x) => x.id == paket.pemilikId).firstOrNull;
+      if (t == null || !t.aktif) {
+        throw ApiException(
+          'Toko asal paket (${paket.pemilikId}) tidak terdaftar atau non-aktif',
+          statusCode: 403,
+        );
+      }
+    } else {
+      throw const ApiException(
+        'Paket estafet hanya berlaku untuk perangkat Agen atau Toko',
+        statusCode: 403,
+      );
+    }
+    final res = await sinkron(paket.keSyncRequest());
+    await writeLock.jalankan(() {
+      _log(
+        kurirOleh,
+        'ESTAFET',
+        'Paket ${paket.idPaket} dari ${paket.pemilikId} (${paket.perangkatId}): '
+            '${res.diterima.length} diterima, ${res.duplikat.length} duplikat, '
+            '${res.ditolak.length} ditolak',
+      );
+      _changed();
+    });
+    return res;
+  }
+
   SyncResponse _respons(
     SyncRequest req,
     List<String> diterima,
@@ -809,7 +861,12 @@ class CloudService implements CloudApi {
       return const _HasilProses.tolak(
           'Total pembayaran ke warga tidak boleh negatif');
     }
-    final bersih = t.sanitasiMasukCloud(now);
+    String? fotoTersimpan;
+    final fotoValid = sanitasiFotoBase64(t.fotoBase64);
+    if (fotoValid != null && onSimpanMedia != null) {
+      fotoTersimpan = onSimpanMedia!(t.id, fotoValid);
+    }
+    final bersih = t.sanitasiMasukCloud(now, fotoTersimpan: fotoTersimpan);
     state.transaksi[bersih.id] = bersih;
     _log(
       req.pemilikId,
@@ -854,7 +911,13 @@ class CloudService implements CloudApi {
     if (state.konfirmasi.containsKey(k.kirimanId)) {
       return const _HasilProses.tolak('Kiriman sudah dikonfirmasi sebelumnya');
     }
-    state.konfirmasi[k.kirimanId] = k;
+    String? fotoTersimpan;
+    final fotoValid = sanitasiFotoBase64(k.fotoBase64);
+    if (fotoValid != null && onSimpanMedia != null) {
+      fotoTersimpan = onSimpanMedia!(k.id, fotoValid);
+    }
+    state.konfirmasi[k.kirimanId] =
+        k.sanitasiMasukCloud(fotoTersimpan: fotoTersimpan);
     _log(
       req.pemilikId,
       'TERIMA BARANG',

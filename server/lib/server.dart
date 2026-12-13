@@ -6,8 +6,11 @@ import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 
 import 'src/hardening.dart';
+import 'src/qr_pairing.dart';
 
 export 'src/hardening.dart';
+export 'src/qr_pairing.dart';
+export 'src/sqlite_store.dart';
 
 /// Batas ukuran body JSON standar per request (2 MB).
 const _batasBodyByte = 2 * 1024 * 1024;
@@ -202,9 +205,12 @@ Middleware dasar({
 
           if (req.method == 'OPTIONS') return Response.ok('', headers: cors);
 
-          // Cek kompatibilitas versi aplikasi via header X-App-Version (kecuali /status).
+          final publikTanpaVersi =
+              req.url.path == 'status' || req.url.path == 'pairing';
+
+          // Cek kompatibilitas versi aplikasi via header X-App-Version (kecuali /status & /pairing).
           final appVer = req.headers['x-app-version'];
-          if (req.url.path != 'status' &&
+          if (!publikTanpaVersi &&
               appVer != null &&
               appVer.trim().isNotEmpty &&
               !versiKompatibel(appVer, minAppVersion)) {
@@ -220,7 +226,7 @@ Middleware dasar({
             );
           }
 
-          if (kunci != null && kunci.isNotEmpty && req.url.path != 'status') {
+          if (kunci != null && kunci.isNotEmpty && !publikTanpaVersi) {
             final apiKey = req.headers['x-api-key'] ?? '';
             final bearer = _ekstrakBearer(req) ?? '';
             final cocok =
@@ -267,10 +273,21 @@ Handler ruteCloud(
   StructuredFileLogger? logger,
   String serverVersion = versiServerDefault,
   String minAppVersion = minVersiAplikasiDefault,
+  String? pairingUrl,
+  List<String> pairingAlternatif = const [],
 }) {
   final limiter = rateLimiter ?? AuthRateLimiter();
   final r = Router()
     // --- Endpoint publik / autentikasi ---
+    ..get('/pairing', (Request q) {
+      final url = (pairingUrl != null && pairingUrl.trim().isNotEmpty)
+          ? pairingUrl.trim()
+          : q.requestedUri.origin;
+      return Response.ok(
+        buatHalamanPairingHtml(url, alternatif: pairingAlternatif),
+        headers: {'content-type': 'text/html; charset=utf-8'},
+      );
+    })
     ..get('/status', (Request _) async {
       final auth = await cloud.statusAuth();
       return _json({
@@ -359,6 +376,16 @@ Handler ruteCloud(
       final res = await cloud.sinkron(syncReq);
       // Perpanjang masa berlaku sesi secara otomatis saat sinkronisasi berhasil.
       await cloud.perpanjangSesi(sesi.token);
+      return _json(res.toJson());
+    })
+    ..post('/estafet', (Request q) async {
+      final sesi = _wajibSesi(q, cloud);
+      final b = await _body(q);
+      final rawPaket = b['paket'] is Map
+          ? (b['paket'] as Map).cast<String, Object?>()
+          : b;
+      final paket = PaketEstafet.fromJson(rawPaket);
+      final res = await cloud.teruskanEstafet(paket, _ekstrakOleh(b, sesi));
       return _json(res.toJson());
     })
     // --- Endpoint CRUD Master Data (khusus Admin Kantor) ---
@@ -568,9 +595,20 @@ Handler ruteHub(
   StructuredFileLogger? logger,
   String serverVersion = versiServerDefault,
   String minAppVersion = minVersiAplikasiDefault,
+  String? pairingUrl,
+  List<String> pairingAlternatif = const [],
 }) {
   final limiter = rateLimiter ?? AuthRateLimiter();
   final r = Router()
+    ..get('/pairing', (Request q) {
+      final url = (pairingUrl != null && pairingUrl.trim().isNotEmpty)
+          ? pairingUrl.trim()
+          : q.requestedUri.origin;
+      return Response.ok(
+        buatHalamanPairingHtml(url, alternatif: pairingAlternatif),
+        headers: {'content-type': 'text/html; charset=utf-8'},
+      );
+    })
     ..get(
         '/status',
         (Request _) => _json({

@@ -694,6 +694,8 @@ class AppState extends ChangeNotifier {
     String? wargaId,
     String? tokoId,
     required List<ItemTransaksi> items,
+    KoordinatGps? gps,
+    String? fotoBase64,
   }) async {
     final n = await _nomorUrut();
     final t0 = now;
@@ -709,6 +711,8 @@ class AppState extends ChangeNotifier {
       tarifVersi: r.versi,
       tarif: r.total,
       dibuat: t0,
+      gps: gps?.sanitasi(),
+      fotoBase64: sanitasiFotoBase64(fotoBase64),
     );
     await _antre(CatatanSinkron(t.id, 'transaksi', t.toJson()));
     return t;
@@ -737,6 +741,8 @@ class AppState extends ChangeNotifier {
     required String kirimanId,
     required bool sesuai,
     List<String> alasan = const [],
+    KoordinatGps? gps,
+    String? fotoBase64,
   }) async {
     final k = Konfirmasi(
       id: 'KF-$pemilikId-$kirimanId',
@@ -745,6 +751,8 @@ class AppState extends ChangeNotifier {
       sesuaiStandar: sesuai,
       alasan: alasan,
       dipindai: now,
+      gps: gps?.sanitasi(),
+      fotoBase64: sanitasiFotoBase64(fotoBase64),
     );
     await _antre(CatatanSinkron(k.id, 'konfirmasi', k.toJson()));
     return k;
@@ -754,6 +762,49 @@ class AppState extends ChangeNotifier {
     await store.tambahOutbox(perangkatId, c);
     outbox = await store.outbox(perangkatId);
     notifyListeners();
+  }
+
+  // ------------------------------------------------------------ estafet (.plg)
+
+  /// Membungkus antrean outbox perangkat menjadi paket estafet `.plg` ber-checksum SHA-256.
+  PaketEstafet buatPaketEstafet() {
+    if (!siap || peran == Peran.kantor) {
+      throw const SinkronGagal(
+        'Paket estafet hanya dapat dibuat dari perangkat Agen atau Toko.',
+      );
+    }
+    if (outbox.isEmpty) {
+      throw const SinkronGagal('Antrean outbox masih kosong.');
+    }
+    return PaketEstafet.buat(
+      idPaket: 'PLG-${pemilikId!}-${_cap(now)}-${_acak4()}',
+      perangkatId: perangkatId,
+      peran: peran!,
+      pemilikId: pemilikId!,
+      dibuatPada: now,
+      catatan: List<CatatanSinkron>.of(outbox),
+    );
+  }
+
+  /// Memvalidasi dan meneruskan berkas paket estafet `.plg` milik perangkat lain ke server.
+  Future<SyncResponse> imporPaketEstafet(String teksPlg) async {
+    if (!siap) {
+      throw const SinkronGagal('Masuk dengan PIN terlebih dahulu.');
+    }
+    final paket = PaketEstafet.decode(teksPlg);
+    final res = await cloudApi.teruskanEstafet(paket, pemilikId ?? 'KANTOR');
+    final h = HasilSinkron(
+      res.diterima.length,
+      res.duplikat.length,
+      res.ditolak,
+      'estafet (${paket.pemilikId})',
+      now,
+      tunda: res.tunda,
+    );
+    riwayatSinkron.insert(0, h);
+    if (riwayatSinkron.length > 25) riwayatSinkron.removeLast();
+    notifyListeners();
+    return res;
   }
 
   // ------------------------------------------------------------ sinkron

@@ -6,7 +6,7 @@
 
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Dart](https://img.shields.io/badge/Dart-3.8%2B-0175C2?logo=dart&logoColor=white)](https://dart.dev)
-[![Tests](https://img.shields.io/badge/Tests-33%2F33%20Passing-2ea44f?logo=checkmarx&logoColor=white)](#-pengujian--qaqc)
+[![Tests](https://img.shields.io/badge/Tests-38%2F38%20Passing-2ea44f?logo=checkmarx&logoColor=white)](#-pengujian--qaqc)
 [![Architecture](https://img.shields.io/badge/Architecture-Offline--First%20Hybrid-FF8C00)](#-arsitektur-sistem)
 [![Course](https://img.shields.io/badge/MPPL-Final%20Project-6f42c1)](#-skenario-live-demo-5-menit)
 
@@ -85,7 +85,8 @@ flowchart LR
 | **QR & Cetak Thermal** | Label QR (`PLG\|kirim\|ID\|TOKO`), cetak langsung **Thermal 58mm ESC/POS** via Wi-Fi/LAN, atau salin teks struk untuk RawBT / SMS | Agen › *Struk Digital* |
 | **Konfirmasi Toko** | Pemindaian QR barang datang (`mobile_scanner`), status *Sesuai* / *Tidak Sesuai* + alasan, deteksi keterlambatan >3 hari | Toko › *Pindai QR* |
 | **Keuangan & MOV** | Batch pembayaran harian (*Buat → Setujui → Dibayar*), 5 indikator **MOV** + 2 indikator pendukung (30 hari terakhir), agregasi harga anonim (`<3` warga disembunyikan) | Kantor › *Bayar* / *MOV* / *Tarif* |
-| **Master, Audit & Backup** | CRUD Kampung, Barang, Agen, Toko; *append-only* Audit Trail; Ekspor Laporan **CSV**; **Backup & Restore JSON** terverifikasi checksum **SHA-256** | Kantor › *Master* / *Audit* |
+| **Master, Audit & Backup** | CRUD Kampung, Barang, Agen, Toko; *append-only* Audit Trail; Ekspor Laporan **CSV**; **Backup & Restore JSON** terverifikasi checksum **SHA-256**; **SQLite WAL Mode** dengan auto-migrasi | Kantor › *Master* / *Audit* |
+| **Field-Grade UX (Fase 5)** | **QR Pairing** (`GET /pairing` + ASCII QR di terminal), **Foto Bukti Kompresi + GPS Offline** (disimpan di `data/media/`), **Estafet Offline (`.plg`)**, & **Laporan Rekap PDF Siap Cetak** | Layar Awal, Transaksi, Sinkron, & Kantor |
 
 ---
 
@@ -159,9 +160,9 @@ Seluruh paket telah diverifikasi melalui analisis statis dan *automated test sui
 
 | Paket | Perintah | Hasil | Cakupan Pengujian |
 | :--- | :--- | :---: | :--- |
-| `papua_core` | `dart analyze && dart test` | **19 / 19 Lulus** | Tarif zona, anti-duplikat, RBAC, auth PIN, TTL sesi, AsyncMutex, SemVer, hub store-and-forward, batch bayar, indikator MOV, ekspor CSV, ESC/POS |
-| `server` | `dart analyze && dart test` | **7 / 7 Lulus** | Alur HTTP HP → Hub → Cloud, proteksi 401/403, rate limiter 429, versi protokol 426, CRUD master & PIN, persistensi hub, ekspor CSV, auto-backup 14 hari & restore SHA-256, structured logging |
-| `app` | `flutter analyze && flutter test` | **7 / 7 Lulus** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur UI Agen hingga Struk & Thermal 58mm, Auto-Lock PIN 15 menit & global error handler |
+| `papua_core` | `dart analyze && dart test` | **21 / 21 Lulus** | Tarif zona, anti-duplikat, RBAC, auth PIN, TTL sesi, AsyncMutex, SemVer, sanitasi foto/GPS, estafet `.plg`, hub store-and-forward, batch bayar, indikator MOV, ekspor CSV, ESC/POS |
+| `server` | `dart analyze && dart test` | **9 / 9 Lulus** | Alur HTTP HP → Hub → Cloud, proteksi 401/403, rate limiter 429, versi protokol 426, SQLite WAL & auto-migrasi, QR Pairing `/pairing`, media store, `POST /estafet`, auto-backup 14 hari & restore SHA-256, structured logging |
+| `app` | `flutter analyze && flutter test` | **8 / 8 Lulus** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur UI Agen hingga Struk & Thermal 58mm, Auto-Lock PIN 15 menit, QR Pairing, estafet `.plg`, & Laporan Rekap PDF |
 
 ```bash
 cd papua_core && dart pub get && dart analyze && dart test

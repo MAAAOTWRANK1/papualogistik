@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:papua_core/papua_core.dart';
 import 'package:test/test.dart';
 
@@ -464,5 +466,73 @@ void main() {
     expect(versiKompatibel('0.2.0+2', '0.2.0'), isTrue);
     expect(versiKompatibel('0.1.9', '0.2.0'), isFalse);
     expect(versiKompatibel('1.0.0-beta.1', '0.4.0'), isTrue);
+  });
+
+  test('Fase 5: sanitasi GPS offline & foto bukti JPEG ke media terpisah',
+      () async {
+    // GPS valid & tidak valid
+    expect(const KoordinatGps(lat: -4.095, lng: 138.947, akurasi: 12).sanitasi(),
+        isNotNull);
+    expect(const KoordinatGps(lat: 99.0, lng: 138.0).sanitasi(), isNull);
+    expect(const KoordinatGps(lat: double.nan, lng: 138.0).sanitasi(), isNull);
+
+    // JPEG header minimal (FF D8 FF E0) valid; data teks biasa ditolak
+    final jpegValid = base64Encode([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+    expect(sanitasiFotoBase64(jpegValid), jpegValid);
+    expect(sanitasiFotoBase64(base64Encode(utf8.encode('bukan gambar'))), isNull);
+    expect(sanitasiFotoBase64(''), isNull);
+
+    // CloudService mengekstrak foto ke callback media & mengosongkan fotoBase64 di state
+    final mediaTersimpan = <String, String>{};
+    final st = buatDataContoh(now, denganRiwayat: false);
+    final c = CloudService(
+      st,
+      clock: () => now,
+      onSimpanMedia: (id, b64) {
+        mediaTersimpan[id] = b64;
+        return '$id.jpg';
+      },
+    );
+    final tDenganBukti = setor('AG01-00099-MEDIA').copyWith(
+      gps: const KoordinatGps(lat: -4.095, lng: 138.947, akurasi: 8.5),
+      fotoBase64: jpegValid,
+    );
+    final res = await c.sinkron(req([cat(tDenganBukti)]));
+    expect(res.diterima, ['AG01-00099-MEDIA']);
+    final tersimpan = c.state.transaksi['AG01-00099-MEDIA']!;
+    expect(tersimpan.fotoId, 'AG01-00099-MEDIA.jpg');
+    expect(tersimpan.fotoBase64, isNull);
+    expect(tersimpan.gps?.lat, closeTo(-4.095, 0.0001));
+    expect(mediaTersimpan.containsKey('AG01-00099-MEDIA'), isTrue);
+  });
+
+  test('Fase 5: Paket Estafet (.plg) validasi checksum SHA-256 & anti-duplikat',
+      () async {
+    final t = setor('AG01-00100-ESTAFET');
+    final paket = PaketEstafet.buat(
+      idPaket: 'PLG-AG01-001',
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      dibuatPada: now,
+      catatan: [cat(t)],
+    );
+    expect(paket.integritasValid, isTrue);
+
+    final encoded = paket.encode();
+    final decoded = PaketEstafet.decode(encoded);
+    expect(decoded.idPaket, 'PLG-AG01-001');
+    expect(decoded.catatan, hasLength(1));
+
+    // Manipulasi isi berkas .plg harus gagal checksum
+    final rusak = encoded.replaceFirst('AG01-00100-ESTAFET', 'AG01-99999-PALSU');
+    expect(() => PaketEstafet.decode(rusak), throwsA(isA<ApiException>()));
+
+    // Teruskan lewat CloudService -> diterima pertama kali, duplikat kedua kali
+    final r1 = await cloud.teruskanEstafet(decoded, 'Admin Kantor');
+    expect(r1.diterima, ['AG01-00100-ESTAFET']);
+    final r2 = await cloud.teruskanEstafet(decoded, 'Admin Kantor');
+    expect(r2.duplikat, ['AG01-00100-ESTAFET']);
+    expect(r2.diterima, isEmpty);
   });
 }

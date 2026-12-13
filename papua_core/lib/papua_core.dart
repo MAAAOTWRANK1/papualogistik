@@ -11,5 +11,6 @@ export 'src/hub_service.dart';
 export 'src/seed.dart';
 export 'src/format.dart';
 export 'src/ekspor.dart';
+export 'src/estafet.dart';
 export 'src/struk_escpos.dart';
 export 'src/http_api.dart';

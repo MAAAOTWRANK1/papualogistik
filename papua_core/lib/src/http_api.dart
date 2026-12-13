@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'api.dart';
 import 'auth.dart';
 import 'ekspor.dart';
+import 'estafet.dart';
 import 'models.dart';
 import 'tarif.dart';
 
@@ -276,6 +277,16 @@ class HttpCloudApi implements CloudApi {
   @override
   Future<List<HargaAgregat>> laporanHarga() async =>
       _l(await _kirim('GET', 'harga'), HargaAgregat.fromJson);
+
+  @override
+  Future<SyncResponse> teruskanEstafet(
+    PaketEstafet paket,
+    String kurirOleh,
+  ) async =>
+      SyncResponse.fromJson(_m(await _kirim('POST', 'estafet', {
+        'paket': paket.toJson(),
+        'kurirOleh': kurirOleh,
+      })));
 
   // ---------------------------------------------------------------- ekspor & backup
 

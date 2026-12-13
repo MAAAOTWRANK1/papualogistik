@@ -8,8 +8,10 @@ dependencies:
   args: ^2.5.0
   papua_core:
     path: ../papua_core
+  qr: ^3.0.2
   shelf: ^1.4.1
   shelf_router: ^1.1.4
+  sqlite3: ^2.4.6
 dev_dependencies:
   http: ^1.2.0
   lints: ^6.0.0

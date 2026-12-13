@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:papua_core/papua_core.dart';
 
+import '../umum/bukti_lapangan.dart';
 import '../umum/widgets.dart';
 import 'struk_screen.dart';
 
@@ -22,6 +23,8 @@ class _TransaksiScreenState extends State<TransaksiScreen> {
   final _jam = Stopwatch()..start();
   String? _tokoId;
   bool _menyimpan = false;
+  String? _fotoBase64;
+  KoordinatGps? _gps;
 
   void _ubah(String id, double d) => setState(() {
         final v = (_qty[id] ?? 0) + d;
@@ -286,6 +289,15 @@ class _TransaksiScreenState extends State<TransaksiScreen> {
                               fontSize: 22,
                               color: Warna.honai)),
                     ]),
+                    if (setor) ...[
+                      const SizedBox(height: 8),
+                      KartuBuktiLapangan(
+                        fotoBase64: _fotoBase64,
+                        gps: _gps,
+                        onFotoChanged: (v) => setState(() => _fotoBase64 = v),
+                        onGpsChanged: (v) => setState(() => _gps = v),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     FilledButton.icon(
                       onPressed: items.isEmpty ||
@@ -302,6 +314,8 @@ class _TransaksiScreenState extends State<TransaksiScreen> {
                                   wargaId: widget.warga?.id,
                                   tokoId: setor ? null : _tokoId,
                                   items: items,
+                                  gps: _gps,
+                                  fotoBase64: _fotoBase64,
                                 );
                                 if (!context.mounted) return;
                                 Navigator.pushReplacement(

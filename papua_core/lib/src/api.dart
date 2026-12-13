@@ -1,5 +1,6 @@
 import 'auth.dart';
 import 'ekspor.dart';
+import 'estafet.dart';
 import 'models.dart';
 import 'tarif.dart';
 
@@ -422,6 +423,7 @@ abstract class CloudApi {
   });
 
   Future<SyncResponse> sinkron(SyncRequest req);
+  Future<SyncResponse> teruskanEstafet(PaketEstafet paket, String kurirOleh);
   Future<MasterData> master();
   Future<Kampung> simpanKampung(Kampung kampung, String oleh);
   Future<Barang> simpanBarang(Barang barang, String oleh);

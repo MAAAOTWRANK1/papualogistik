@@ -1,8 +1,40 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:papua_core/papua_core.dart';
 
 import '../../state/app_state.dart';
 import 'widgets.dart';
+
+/// Mem-parsing hasil pindai QR Pairing server (`{"url":"http://..."}` atau URL langsung).
+String? parseQrPairingUrl(String raw) {
+  final teks = raw.trim();
+  if (teks.isEmpty) return null;
+  String? kandidat;
+  if (teks.startsWith('{')) {
+    try {
+      final decoded = jsonDecode(teks);
+      if (decoded is Map && decoded['url'] is String) {
+        kandidat = (decoded['url'] as String).trim();
+      }
+    } catch (_) {
+      return null;
+    }
+  } else {
+    kandidat = teks;
+  }
+  if (kandidat == null || kandidat.isEmpty) return null;
+  final uri = Uri.tryParse(kandidat);
+  if (uri == null ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.host.isEmpty) {
+    return null;
+  }
+  return kandidat.endsWith('/')
+      ? kandidat.substring(0, kandidat.length - 1)
+      : kandidat;
+}
 
 /// Layar awal: konfigurasi server lokal (Wi-Fi/Hotspot) dan masuk ke peran
 /// perangkat (Agen, Toko, Kantor) dengan proteksi PIN.
@@ -434,6 +466,18 @@ class _KoneksiCardState extends State<_KoneksiCard> {
     super.dispose();
   }
 
+  Future<void> _pindaiQrServer() async {
+    final s = AppScope.of(context);
+    final urlHasil = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const _PindaiQrServerScreen()),
+    );
+    if (urlHasil == null || !mounted) return;
+    _url.text = urlHasil;
+    await s.aturKoneksi(ModeKoneksi.server, url: urlHasil);
+    await s.cekServerDanMuatMaster();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
@@ -487,6 +531,12 @@ class _KoneksiCardState extends State<_KoneksiCard> {
               onChanged: (v) => s.aturKoneksi(ModeKoneksi.server, kunci: v),
             ),
             const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: s.sedangCekServer ? null : _pindaiQrServer,
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: const Text('Pindai QR Server Laptop'),
+            ),
+            const SizedBox(height: 8),
             FilledButton.icon(
               onPressed: s.sedangCekServer ? null : s.cekServerDanMuatMaster,
               icon: s.sedangCekServer
@@ -536,6 +586,72 @@ class _KoneksiCardState extends State<_KoneksiCard> {
           ],
         ]),
       ),
+    );
+  }
+}
+
+/// Layar kamera pemindai QR Pairing server laptop (`{"url":"http://192.168.x.x:8080"}`).
+class _PindaiQrServerScreen extends StatefulWidget {
+  const _PindaiQrServerScreen();
+
+  @override
+  State<_PindaiQrServerScreen> createState() => _PindaiQrServerScreenState();
+}
+
+class _PindaiQrServerScreenState extends State<_PindaiQrServerScreen> {
+  final _ctrl = MobileScannerController();
+  bool _selesai = false;
+  String? _galat;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    if (_selesai) return;
+    for (final b in capture.barcodes) {
+      final raw = b.rawValue;
+      if (raw == null || raw.isEmpty) continue;
+      final url = parseQrPairingUrl(raw);
+      if (url != null) {
+        _selesai = true;
+        Navigator.pop(context, url);
+        return;
+      } else {
+        setState(() => _galat = 'QR tidak dikenali. Pindai QR Pairing dari server laptop.');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pindai QR Server Laptop')),
+      body: Stack(children: [
+        MobileScanner(controller: _ctrl, onDetect: _onDetect),
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 24,
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Text(
+                _galat ??
+                    'Arahkan kamera ke QR Code di terminal laptop atau halaman /pairing.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: _galat != null ? Warna.aksen : Warna.tinta,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ]),
     );
   }
 }

@@ -1,6 +1,73 @@
 // Model data PapuaLogistik Digital dengan parsing defensif (FormatException
 // pada JSON rusak/tipe tidak cocok).
 
+import 'dart:convert';
+
+/// Batas maksimum ukuran file foto bukti lapangan (220 KB raw JPEG/PNG).
+const batasUkuranFotoByte = 220 * 1024;
+
+/// Koordinat GPS offline lapangan (opsional, graceful bila tidak ada sinyal).
+class KoordinatGps {
+  final double lat;
+  final double lng;
+  final double? akurasi;
+
+  const KoordinatGps({
+    required this.lat,
+    required this.lng,
+    this.akurasi,
+  });
+
+  /// Mengembalikan versi tersanitasi bila koordinat valid, atau `null` bila di luar rentang.
+  KoordinatGps? sanitasi() {
+    if (!lat.isFinite || !lng.isFinite) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    final ak = (akurasi != null && akurasi!.isFinite && akurasi! >= 0)
+        ? akurasi
+        : null;
+    return KoordinatGps(lat: lat, lng: lng, akurasi: ak);
+  }
+
+  Map<String, Object?> toJson() => {
+        'lat': lat,
+        'lng': lng,
+        if (akurasi != null) 'akurasi': akurasi,
+      };
+
+  factory KoordinatGps.fromJson(Map<String, Object?> j) {
+    final lat = _reqDouble(j, 'lat');
+    final lng = _reqDouble(j, 'lng');
+    final akRaw = j['akurasi'];
+    final ak = akRaw is num ? akRaw.toDouble() : null;
+    final k = KoordinatGps(lat: lat, lng: lng, akurasi: ak).sanitasi();
+    if (k == null) {
+      throw const FormatException('Koordinat GPS di luar rentang valid');
+    }
+    return k;
+  }
+}
+
+/// Memvalidasi payload foto base64 (JPEG/PNG) agar ukurannya aman & bukan data rusak.
+String? sanitasiFotoBase64(String? raw) {
+  if (raw == null) return null;
+  final bersih = raw.trim();
+  if (bersih.isEmpty) return null;
+  if (bersih.length > ((batasUkuranFotoByte * 4) ~/ 3) + 16) return null;
+  try {
+    final bytes = base64Decode(bersih);
+    if (bytes.length < 4 || bytes.length > batasUkuranFotoByte) return null;
+    final isJpeg = bytes[0] == 0xFF && bytes[1] == 0xD8;
+    final isPng = bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47;
+    if (!isJpeg && !isPng) return null;
+    return bersih;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Jenis barang: hasil bumi yang disetor warga, atau kebutuhan pokok
 /// yang dikirim ke toko kampung.
 enum JenisBarang { setor, pokok }
@@ -318,6 +385,11 @@ class Transaksi {
   final String? batchId;
   final DateTime? dibayar;
 
+  /// Bukti fisik lapangan opsional: koordinat GPS offline & referensi/payload foto kompresi.
+  final KoordinatGps? gps;
+  final String? fotoId;
+  final String? fotoBase64;
+
   const Transaksi({
     required this.id,
     required this.jenis,
@@ -333,6 +405,9 @@ class Transaksi {
     this.status = StatusTransaksi.valid,
     this.batchId,
     this.dibayar,
+    this.gps,
+    this.fotoId,
+    this.fotoBase64,
   });
 
   int get nilaiBarang => items.fold(0, (s, i) => s + i.nilai);
@@ -351,6 +426,9 @@ class Transaksi {
     StatusTransaksi? status,
     String? batchId,
     DateTime? dibayar,
+    KoordinatGps? gps,
+    String? fotoId,
+    String? fotoBase64,
   }) =>
       Transaksi(
         id: id,
@@ -367,10 +445,15 @@ class Transaksi {
         status: status ?? this.status,
         batchId: batchId ?? this.batchId,
         dibayar: dibayar ?? this.dibayar,
+        gps: gps ?? this.gps,
+        fotoId: fotoId ?? this.fotoId,
+        fotoBase64: fotoBase64 ?? this.fotoBase64,
       );
 
-  /// Versi bersih untuk disimpan cloud (mengabaikan field milik server dari klien).
-  Transaksi sanitasiMasukCloud(DateTime diterimaPada) => Transaksi(
+  /// Versi bersih untuk disimpan cloud (mengabaikan field milik server dari klien
+  /// dan membuang blob base64 setelah disimpan di folder `data/media/`).
+  Transaksi sanitasiMasukCloud(DateTime diterimaPada, {String? fotoTersimpan}) =>
+      Transaksi(
         id: id,
         jenis: jenis,
         agenId: agenId,
@@ -385,6 +468,9 @@ class Transaksi {
         status: StatusTransaksi.valid,
         batchId: null,
         dibayar: null,
+        gps: gps?.sanitasi(),
+        fotoId: fotoTersimpan ?? fotoId,
+        fotoBase64: null,
       );
 
   Map<String, Object?> toJson() => {
@@ -402,27 +488,43 @@ class Transaksi {
         'status': status.name,
         'batchId': batchId,
         'dibayar': dibayar?.toIso8601String(),
+        if (gps != null) 'gps': gps!.toJson(),
+        if (fotoId != null) 'fotoId': fotoId,
+        if (fotoBase64 != null) 'fotoBase64': fotoBase64,
       };
-  factory Transaksi.fromJson(Map<String, Object?> j) => Transaksi(
-        id: _reqStr(j, 'id'),
-        jenis: _enum(JenisTransaksi.values, j['jenis'], 'jenis'),
-        agenId: _reqStr(j, 'agenId'),
-        kampungId: _reqStr(j, 'kampungId'),
-        wargaId: _optStr(j, 'wargaId'),
-        tokoId: _optStr(j, 'tokoId'),
-        items: _reqList(j, 'items')
-            .map((e) => ItemTransaksi.fromJson(_asMap(e, 'items[]')))
-            .toList(),
-        tarifVersi: _reqInt(j, 'tarifVersi'),
-        tarif: _reqInt(j, 'tarif'),
-        dibuat: _dt(j, 'dibuat'),
-        diterimaCloud: _dtn(j, 'diterimaCloud'),
-        status: j['status'] == null
-            ? StatusTransaksi.valid
-            : _enum(StatusTransaksi.values, j['status'], 'status'),
-        batchId: _optStr(j, 'batchId'),
-        dibayar: _dtn(j, 'dibayar'),
-      );
+  factory Transaksi.fromJson(Map<String, Object?> j) {
+    KoordinatGps? gps;
+    if (j['gps'] is Map) {
+      try {
+        gps = KoordinatGps.fromJson((j['gps'] as Map).cast<String, Object?>());
+      } catch (_) {
+        gps = null;
+      }
+    }
+    return Transaksi(
+      id: _reqStr(j, 'id'),
+      jenis: _enum(JenisTransaksi.values, j['jenis'], 'jenis'),
+      agenId: _reqStr(j, 'agenId'),
+      kampungId: _reqStr(j, 'kampungId'),
+      wargaId: _optStr(j, 'wargaId'),
+      tokoId: _optStr(j, 'tokoId'),
+      items: _reqList(j, 'items')
+          .map((e) => ItemTransaksi.fromJson(_asMap(e, 'items[]')))
+          .toList(),
+      tarifVersi: _reqInt(j, 'tarifVersi'),
+      tarif: _reqInt(j, 'tarif'),
+      dibuat: _dt(j, 'dibuat'),
+      diterimaCloud: _dtn(j, 'diterimaCloud'),
+      status: j['status'] == null
+          ? StatusTransaksi.valid
+          : _enum(StatusTransaksi.values, j['status'], 'status'),
+      batchId: _optStr(j, 'batchId'),
+      dibayar: _dtn(j, 'dibayar'),
+      gps: gps,
+      fotoId: _optStr(j, 'fotoId'),
+      fotoBase64: _optStr(j, 'fotoBase64'),
+    );
+  }
 }
 
 /// Alasan barang tidak memenuhi standar.
@@ -440,6 +542,9 @@ class Konfirmasi {
   final bool sesuaiStandar;
   final List<String> alasan;
   final DateTime dipindai;
+  final KoordinatGps? gps;
+  final String? fotoId;
+  final String? fotoBase64;
 
   const Konfirmasi({
     required this.id,
@@ -448,7 +553,22 @@ class Konfirmasi {
     required this.sesuaiStandar,
     required this.dipindai,
     this.alasan = const [],
+    this.gps,
+    this.fotoId,
+    this.fotoBase64,
   });
+
+  Konfirmasi sanitasiMasukCloud({String? fotoTersimpan}) => Konfirmasi(
+        id: id,
+        kirimanId: kirimanId,
+        tokoId: tokoId,
+        sesuaiStandar: sesuaiStandar,
+        alasan: alasan,
+        dipindai: dipindai,
+        gps: gps?.sanitasi(),
+        fotoId: fotoTersimpan ?? fotoId,
+        fotoBase64: null,
+      );
 
   Map<String, Object?> toJson() => {
         'id': id,
@@ -457,18 +577,34 @@ class Konfirmasi {
         'sesuaiStandar': sesuaiStandar,
         'alasan': alasan,
         'dipindai': dipindai.toIso8601String(),
+        if (gps != null) 'gps': gps!.toJson(),
+        if (fotoId != null) 'fotoId': fotoId,
+        if (fotoBase64 != null) 'fotoBase64': fotoBase64,
       };
-  factory Konfirmasi.fromJson(Map<String, Object?> j) => Konfirmasi(
-        id: _reqStr(j, 'id'),
-        kirimanId: _reqStr(j, 'kirimanId'),
-        tokoId: _reqStr(j, 'tokoId'),
-        sesuaiStandar: _reqBool(j, 'sesuaiStandar'),
-        alasan: (j['alasan'] as List? ?? const []).map((e) {
-          if (e is String) return e;
-          throw const FormatException('Item alasan harus string');
-        }).toList(),
-        dipindai: _dt(j, 'dipindai'),
-      );
+  factory Konfirmasi.fromJson(Map<String, Object?> j) {
+    KoordinatGps? gps;
+    if (j['gps'] is Map) {
+      try {
+        gps = KoordinatGps.fromJson((j['gps'] as Map).cast<String, Object?>());
+      } catch (_) {
+        gps = null;
+      }
+    }
+    return Konfirmasi(
+      id: _reqStr(j, 'id'),
+      kirimanId: _reqStr(j, 'kirimanId'),
+      tokoId: _reqStr(j, 'tokoId'),
+      sesuaiStandar: _reqBool(j, 'sesuaiStandar'),
+      alasan: (j['alasan'] as List? ?? const []).map((e) {
+        if (e is String) return e;
+        throw const FormatException('Item alasan harus string');
+      }).toList(),
+      dipindai: _dt(j, 'dipindai'),
+      gps: gps,
+      fotoId: _optStr(j, 'fotoId'),
+      fotoBase64: _optStr(j, 'fotoBase64'),
+    );
+  }
 }
 
 /// Koreksi atas transaksi yang sudah tersinkron.
