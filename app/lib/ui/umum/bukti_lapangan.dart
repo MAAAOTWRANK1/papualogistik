@@ -157,12 +157,10 @@ class _KartuBuktiLapanganState extends State<KartuBuktiLapangan> {
                               : Icons.camera_alt_rounded,
                           size: 16,
                         ),
-                  label: Flexible(
-                    child: Text(
-                      foto != null ? 'Foto ($ukuranKb KB)' : 'Foto Bukti',
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                    ),
+                  label: Text(
+                    foto != null ? 'Foto ($ukuranKb KB)' : 'Foto Bukti',
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
                   ),
                 ),
               ),
@@ -185,12 +183,10 @@ class _KartuBuktiLapanganState extends State<KartuBuktiLapangan> {
                               : Icons.location_on_outlined,
                           size: 16,
                         ),
-                  label: Flexible(
-                    child: Text(
-                      gps != null ? 'GPS Terkunci' : 'Tag GPS',
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                    ),
+                  label: Text(
+                    gps != null ? 'GPS Terkunci' : 'Tag GPS',
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
                   ),
                 ),
               ),
