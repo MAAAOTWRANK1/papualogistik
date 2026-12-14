@@ -113,7 +113,8 @@ CloudState buatDataContoh(DateTime now,
       biayaPerTransaksiAwal: 12000,
     ),
     pinHash: {
-      kunciPinPeran(Peran.kantor, 'KANTOR'): demoHash,
+      for (final (p, id, _) in daftarAkunKantorDefault)
+        kunciPinPeran(p, id): demoHash,
       for (final a in agenContoh) kunciPinPeran(Peran.agen, a.id): demoHash,
       for (final t in tokoContoh) kunciPinPeran(Peran.toko, t.id): demoHash,
     },
@@ -238,7 +239,7 @@ CloudState buatDataContoh(DateTime now,
     }
   }
 
-  final hariBayar = belumBayar.keys.where((k) => k <= -1).toList()..sort();
+  final hariBayar = belumBayar.keys.where((k) => k <= -2).toList()..sort();
   for (final d in hariBayar) {
     final tgl = hari0.add(Duration(days: d, hours: 15));
     final ids = belumBayar[d]!;
@@ -256,9 +257,33 @@ CloudState buatDataContoh(DateTime now,
       transaksiIds: ids,
       total: total,
       status: StatusBatch.dibayar,
-      penyetuju: 'Keuangan',
+      penyetuju: 'KEU01 · Kepala Keuangan',
       dibayar: tgl,
     ));
+  }
+
+  // Tambahkan 2 kiriman aktif menuju TK01 (belum dipindai toko) agar siap langsung dites pindai QR.
+  for (var i = 1; i <= 2; i++) {
+    final tKirim = now.subtract(Duration(hours: 4 * i));
+    final itemsKirim = [
+      ItemTransaksi('beras', i.toDouble(), barang['beras']!.harga),
+      ItemTransaksi('gula', 2, barang['gula']!.harga),
+    ];
+    final kId = 'AG01-DEMO-KIRIM-0$i';
+    state.transaksi[kId] = Transaksi(
+      id: kId,
+      jenis: JenisTransaksi.kirim,
+      agenId: 'AG01',
+      kampungId: 'K01',
+      tokoId: 'TK01',
+      items: itemsKirim,
+      tarifVersi: tarif1.versi,
+      tarif: tarif1.hitung(itemsKirim, barang, kampung['K01']!).total,
+      dibuat: tKirim,
+      diterimaCloud: tKirim.add(const Duration(minutes: 15)),
+      gps: const KoordinatGps(lat: -4.0912, lng: 138.9418, akurasi: 12),
+    );
+    state.diproses.add(kId);
   }
 
   final sistem = <String, double>{};

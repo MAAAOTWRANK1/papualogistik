@@ -32,6 +32,10 @@ Future<void> main(List<String> args) async {
     ..addFlag('contoh',
         defaultsTo: false,
         help: 'Isi riwayat 30 hari data contoh bila berkas data belum ada')
+    ..addFlag('seed-demo',
+        defaultsTo: false,
+        help:
+            'Isi data demo realistis (3 distrik, warga, transaksi, & 8 akun RBAC) bila DB kosong')
     ..addOption('upstream', help: 'URL cloud (wajib untuk mode hub)')
     ..addOption('id', defaultsTo: 'HUB-01', help: 'ID hub (mode hub)')
     ..addOption('interval',
@@ -97,9 +101,10 @@ Future<void> main(List<String> args) async {
         Directory('${dataDir.path}${Platform.pathSeparator}logs'));
     final rateLimiter = AuthRateLimiter();
 
+    final seedDemo = (a['seed-demo'] as bool) || (a['contoh'] as bool);
     final sqliteStore = SqliteCloudStore(berkasDb);
     final state = sqliteStore.muat(
-      contoh: a['contoh'] as bool,
+      contoh: seedDemo,
       berkasJsonLama: berkasLegacyJson,
       onInfo: (msg) => stdout.writeln('[${DateTime.now()}] $msg'),
     );
@@ -166,6 +171,21 @@ Future<void> main(List<String> args) async {
         ? 'Proteksi PIN aktif: perangkat wajib masuk dengan PIN terdaftar.'
         : 'Pengaturan awal: buka aplikasi Android sebagai Kantor untuk membuat PIN Admin pertama.');
     _cetakInfoPairing(pairingUrl, daftarLan, s.port);
+    if (seedDemo) {
+      stdout.writeln('');
+      stdout.writeln('========================================================');
+      stdout.writeln('  AKUN DEMO SIAP LOGIN (--seed-demo) · PIN: $pinDemoDefault');
+      stdout.writeln('========================================================');
+      stdout.writeln('  AG01   : Agen Distribusi (Yosep Wenda · Kurima)');
+      stdout.writeln('  AG02   : Agen Distribusi (Maria Kogoya · Bokondini)');
+      stdout.writeln('  TK01   : Toko Kampung (Toko Kurima Jaya)');
+      stdout.writeln('  TK02   : Toko Kampung (Kios Kayo)');
+      stdout.writeln('  KEU01  : Keuangan (Batch Pembayaran & CSV Keuangan)');
+      stdout.writeln('  LOG01  : Logistik (Status Kiriman & Estafet)');
+      stdout.writeln('  MUTU01 : Petugas Mutu (Stock Opname, Kinerja & Audit)');
+      stdout.writeln('  MGR01  : Manajer Koperasi (Akses Penuh, Tarif, Master, PDF)');
+      stdout.writeln('========================================================');
+    }
   } else {
     final up = a['upstream'] as String?;
     if (up == null || up.trim().isEmpty) {

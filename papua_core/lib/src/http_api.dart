@@ -147,13 +147,13 @@ class HttpCloudApi implements CloudApi {
 
   @override
   Future<SesiPerangkat> masuk({
-    required Peran peran,
+    Peran? peran,
     required String pemilikId,
     required String perangkatId,
     required String pin,
   }) async =>
       SesiPerangkat.fromJson(_m(await _kirim('POST', 'auth/masuk', {
-        'peran': peran.name,
+        if (peran != null) 'peran': peran.name,
         'pemilikId': pemilikId,
         'perangkatId': perangkatId,
         'pin': pin,

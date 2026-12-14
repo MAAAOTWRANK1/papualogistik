@@ -31,6 +31,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-dart run bin/server.dart --mode cloud --port 8080
+dart run bin/server.dart --mode cloud --port 8080 --seed-demo %*
 echo.
 pause

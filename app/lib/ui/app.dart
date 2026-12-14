@@ -51,7 +51,7 @@ class _PapuaAppState extends State<PapuaApp> with WidgetsBindingObserver {
           listenable: widget.state,
           builder: (context, _) {
             final lebar = MediaQuery.sizeOf(context).width;
-            if (widget.state.peran == Peran.kantor || lebar <= 600) {
+            if ((widget.state.peran?.adalahKantor ?? false) || lebar <= 600) {
               return child!;
             }
             return ColoredBox(
@@ -89,7 +89,11 @@ class _Akar extends StatelessWidget {
     return switch (s.peran!) {
       Peran.agen => const AgenHome(),
       Peran.toko => const TokoHome(),
-      Peran.kantor => const KantorHome(),
+      Peran.keuangan ||
+      Peran.logistik ||
+      Peran.mutu ||
+      Peran.manajer =>
+        const KantorHome(),
     };
   }
 }

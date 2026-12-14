@@ -57,15 +57,27 @@ String? _ekstrakBearer(Request req) {
   return null;
 }
 
-Peran _parsePeran(Object? raw) {
-  if (raw is! String) throw const FormatException('Field "peran" wajib string');
-  for (final p in Peran.values) {
-    if (p.name == raw) return p;
-  }
-  throw FormatException('Peran "$raw" tidak dikenal');
-}
+Peran _parsePeran(Object? raw) => parsePeran(raw);
 
-SesiPerangkat _wajibSesi(Request req, CloudService cloud, {Peran? peranWajib}) {
+Peran? _parsePeranOpsional(Object? raw) => raw == null ? null : parsePeran(raw);
+
+const _peranKantorSemua = {
+  Peran.manajer,
+  Peran.keuangan,
+  Peran.logistik,
+  Peran.mutu,
+};
+const _peranKeuangan = {Peran.manajer, Peran.keuangan};
+const _peranKeuanganBaca = {Peran.manajer, Peran.keuangan, Peran.mutu};
+const _peranLogistikBaca = {Peran.manajer, Peran.logistik, Peran.mutu};
+const _peranMutu = {Peran.manajer, Peran.mutu};
+
+SesiPerangkat _wajibSesi(
+  Request req,
+  CloudService cloud, {
+  Peran? peranWajib,
+  Set<Peran>? peranDiizinkan,
+}) {
   final token = _ekstrakBearer(req);
   final perangkatId = req.headers['x-perangkat-id'];
   final sesi = cloud.validasiSesi(token, perangkatId);
@@ -77,7 +89,13 @@ SesiPerangkat _wajibSesi(Request req, CloudService cloud, {Peran? peranWajib}) {
   }
   if (peranWajib != null && sesi.peran != peranWajib) {
     throw ApiException(
-      'Akses ditolak: hanya peran ${peranWajib.name} yang diizinkan',
+      'Akses ditolak: hanya peran ${peranWajib.label} yang diizinkan',
+      statusCode: 403,
+    );
+  }
+  if (peranDiizinkan != null && !peranDiizinkan.contains(sesi.peran)) {
+    throw ApiException(
+      'Akses ditolak untuk peran ${sesi.peran.label}',
       statusCode: 403,
     );
   }
@@ -360,9 +378,11 @@ Handler ruteCloud(
     ..post('/auth/masuk', (Request q) async {
       final ip = _ekstrakIp(q, trustProxy: trustProxy);
       final b = await _body(q);
-      final peran = _parsePeran(b['peran']);
-      final pemilikId =
-          peran == Peran.kantor ? 'KANTOR' : _reqStr(b, 'pemilikId');
+      final peran = _parsePeranOpsional(b['peran']);
+      final rawId = b['pemilikId'];
+      final pemilikId = (rawId is String && rawId.trim().isNotEmpty)
+          ? rawId.trim().toUpperCase()
+          : (peran == Peran.manajer ? idAkunManajer : _reqStr(b, 'pemilikId'));
       final sisa = limiter.sisaBlokir(ip, pemilikId);
       if (sisa != null) return _tolakRateLimit(sisa);
       try {
@@ -385,11 +405,13 @@ Handler ruteCloud(
       return _json({'ok': true});
     })
     ..post('/auth/pin', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final peran = _parsePeran(b['peran']);
-      final pemilikId =
-          peran == Peran.kantor ? 'KANTOR' : _reqStr(b, 'pemilikId');
+      final rawId = b['pemilikId'];
+      final pemilikId = (rawId is String && rawId.trim().isNotEmpty)
+          ? rawId.trim().toUpperCase()
+          : (peran == Peran.manajer ? idAkunManajer : _reqStr(b, 'pemilikId'));
       await cloud.aturPinPerangkat(
         peran: peran,
         pemilikId: pemilikId,
@@ -426,62 +448,62 @@ Handler ruteCloud(
       final res = await cloud.teruskanEstafet(paket, _ekstrakOleh(b, sesi));
       return _json(res.toJson());
     })
-    // --- Endpoint CRUD Master Data (khusus Admin Kantor) ---
+    // --- Endpoint CRUD Master Data (khusus Manajer Koperasi) ---
     ..post('/master/kampung', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final k = Kampung.fromJson(_ekstrakObjekMaster(b, 'kampung', null));
       return _json((await cloud.simpanKampung(k, _ekstrakOleh(b, sesi))).toJson());
     })
     ..put('/master/kampung/<id>', (Request q, String id) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final k = Kampung.fromJson(_ekstrakObjekMaster(b, 'kampung', id));
       return _json((await cloud.simpanKampung(k, _ekstrakOleh(b, sesi))).toJson());
     })
     ..post('/master/barang', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final brg = Barang.fromJson(_ekstrakObjekMaster(b, 'barang', null));
       return _json((await cloud.simpanBarang(brg, _ekstrakOleh(b, sesi))).toJson());
     })
     ..put('/master/barang/<id>', (Request q, String id) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final brg = Barang.fromJson(_ekstrakObjekMaster(b, 'barang', id));
       return _json((await cloud.simpanBarang(brg, _ekstrakOleh(b, sesi))).toJson());
     })
     ..post('/master/agen', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final ag = Agen.fromJson(_ekstrakObjekMaster(b, 'agen', null));
       return _json((await cloud.simpanAgen(ag, _ekstrakOleh(b, sesi))).toJson());
     })
     ..put('/master/agen/<id>', (Request q, String id) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final ag = Agen.fromJson(_ekstrakObjekMaster(b, 'agen', id));
       return _json((await cloud.simpanAgen(ag, _ekstrakOleh(b, sesi))).toJson());
     })
     ..post('/master/toko', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final tk = Toko.fromJson(_ekstrakObjekMaster(b, 'toko', null));
       return _json((await cloud.simpanToko(tk, _ekstrakOleh(b, sesi))).toJson());
     })
     ..put('/master/toko/<id>', (Request q, String id) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final tk = Toko.fromJson(_ekstrakObjekMaster(b, 'toko', id));
       return _json((await cloud.simpanToko(tk, _ekstrakOleh(b, sesi))).toJson());
     })
-    // --- Endpoint Operasional Kantor (khusus Admin Kantor) ---
+    // --- Endpoint Operasional Kantor (RBAC Separation of Duties) ---
     ..get('/dashboard', (Request q) async {
-      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      _wajibSesi(q, cloud, peranDiizinkan: _peranKantorSemua);
       return _json((await cloud.dashboard()).toJson());
     })
     ..post('/input', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranMutu);
       final b = await _body(q);
       final rawInput = b['input'];
       if (rawInput is! Map) {
@@ -493,46 +515,46 @@ Handler ruteCloud(
       return _json({'ok': true});
     })
     ..get('/batch', (Request q) async {
-      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      _wajibSesi(q, cloud, peranDiizinkan: _peranKeuanganBaca);
       return _json(
           (await cloud.daftarBatch()).map((e) => e.toJson()).toList());
     })
     ..post('/batch', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKeuangan);
       final b = await _body(q);
       return _json((await cloud.buatBatch(_ekstrakOleh(b, sesi))).toJson());
     })
     ..post('/batch/<id>/setujui', (Request q, String id) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKeuangan);
       final b = await _body(q);
       return _json(
           (await cloud.setujuiBatch(id, _ekstrakOleh(b, sesi))).toJson());
     })
     ..post('/batch/<id>/bayar', (Request q, String id) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKeuangan);
       final b = await _body(q);
       return _json(
           (await cloud.bayarBatch(id, _ekstrakOleh(b, sesi))).toJson());
     })
     ..get('/batch/<id>/transaksi', (Request q, String id) async {
-      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      _wajibSesi(q, cloud, peranDiizinkan: _peranKeuanganBaca);
       return _json(
           (await cloud.transaksiBatch(id)).map((e) => e.toJson()).toList());
     })
     ..get('/kiriman', (Request q) async {
-      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      _wajibSesi(q, cloud, peranDiizinkan: _peranLogistikBaca);
       return _json(
           (await cloud.daftarKiriman()).map((e) => e.toJson()).toList());
     })
     ..get('/audit', (Request q) async {
-      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      _wajibSesi(q, cloud, peranDiizinkan: _peranMutu);
       final rawBatas = int.tryParse(q.url.queryParameters['batas'] ?? '') ?? 200;
       final batas = rawBatas.clamp(1, 1000);
       return _json(
           (await cloud.audit(batas: batas)).map((e) => e.toJson()).toList());
     })
     ..post('/tarif', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q);
       final biayaTetap = b['biayaTetap'];
       final rawPerKg = b['perKg'];
@@ -557,13 +579,13 @@ Handler ruteCloud(
       return _json(v.toJson());
     })
     ..get('/harga', (Request q) async {
-      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       return _json(
           (await cloud.laporanHarga()).map((e) => e.toJson()).toList());
     })
-    // --- Fase 3: Ekspor CSV & Backup / Restore (khusus Admin Kantor) ---
+    // --- Fase 3: Ekspor CSV & Backup / Restore (RBAC) ---
     ..get('/laporan/ekspor', (Request q) async {
-      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKantorSemua);
       final rawJenis = (q.url.queryParameters['jenis'] ?? 'transaksi').trim();
       final jenis = JenisLaporan.values
           .where((e) => e.name == rawJenis)
@@ -571,6 +593,21 @@ Handler ruteCloud(
       if (jenis == null) {
         throw ApiException(
           'Jenis laporan "$rawJenis" tidak dikenal (pilih: transaksi, pembayaran, mov, audit)',
+        );
+      }
+      final boleh = switch (sesi.peran) {
+        Peran.manajer => true,
+        Peran.keuangan =>
+          jenis == JenisLaporan.pembayaran || jenis == JenisLaporan.transaksi,
+        Peran.mutu =>
+          jenis == JenisLaporan.mov || jenis == JenisLaporan.audit,
+        Peran.logistik => jenis == JenisLaporan.transaksi,
+        _ => false,
+      };
+      if (!boleh) {
+        throw ApiException(
+          'Akses ditolak: peran ${sesi.peran.label} tidak diizinkan mengekspor laporan ${jenis.name}',
+          statusCode: 403,
         );
       }
       final csv = await cloud.eksporCsv(jenis);
@@ -585,7 +622,7 @@ Handler ruteCloud(
       );
     })
     ..get('/admin/backup', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final rawOleh = q.url.queryParameters['oleh']?.trim();
       final oleh = (rawOleh != null && rawOleh.isNotEmpty)
           ? rawOleh
@@ -594,7 +631,7 @@ Handler ruteCloud(
       return _json(snap.toJson());
     })
     ..post('/admin/restore', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
       final b = await _body(q, batasByte: _batasRestoreByte);
       final rawSnap = b['snapshot'] is Map
           ? (b['snapshot'] as Map).cast<String, Object?>()
@@ -614,7 +651,7 @@ Handler ruteCloud(
       return _json(ringkasan.toJson());
     })
     ..get('/media/<nama>', (Request q, String nama) async {
-      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      _wajibSesi(q, cloud, peranDiizinkan: _peranKantorSemua);
       final decoded = Uri.decodeComponent(nama);
       final bytes = mediaStore?.bacaMedia(decoded);
       if (bytes == null) {
@@ -688,9 +725,11 @@ Handler ruteHub(
     ..post('/auth/masuk', (Request q) async {
       final ip = _ekstrakIp(q, trustProxy: trustProxy);
       final b = await _body(q);
-      final peran = _parsePeran(b['peran']);
-      final pemilikId =
-          peran == Peran.kantor ? 'KANTOR' : _reqStr(b, 'pemilikId');
+      final peran = _parsePeranOpsional(b['peran']);
+      final rawId = b['pemilikId'];
+      final pemilikId = (rawId is String && rawId.trim().isNotEmpty)
+          ? rawId.trim().toUpperCase()
+          : (peran == Peran.manajer ? idAkunManajer : _reqStr(b, 'pemilikId'));
       final sisa = limiter.sisaBlokir(ip, pemilikId);
       if (sisa != null) return _tolakRateLimit(sisa);
       try {

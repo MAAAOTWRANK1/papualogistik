@@ -169,10 +169,7 @@ class PaketEstafet {
         rawCatatan is! List) {
       throw const FormatException('Struktur berkas paket estafet (.plg) tidak valid');
     }
-    final peran = Peran.values.firstWhere(
-      (p) => p.name == peranStr,
-      orElse: () => throw FormatException('Peran "$peranStr" tidak dikenal'),
-    );
+    final peran = parsePeran(peranStr);
     final catatan = rawCatatan.map((e) {
       if (e is! Map) {
         throw const FormatException('Item catatan pada paket estafet harus objek');

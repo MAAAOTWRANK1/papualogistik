@@ -45,7 +45,7 @@ void main() {
 
     // Login PIN Kantor & Agen
     final sesiKantor = await kantorApi.masuk(
-      peran: Peran.kantor,
+      peran: Peran.manajer,
       pemilikId: 'KANTOR',
       perangkatId: 'HP-KANTOR',
       pin: pinDemoDefault,
@@ -161,7 +161,7 @@ void main() {
     addTearDown(kantorApi.close);
 
     final sesi = await kantorApi.masuk(
-      peran: Peran.kantor,
+      peran: Peran.manajer,
       pemilikId: 'KANTOR',
       perangkatId: 'HP-KANTOR',
       pin: pinDemoDefault,
@@ -286,7 +286,7 @@ void main() {
     });
 
     final sesiKantor = await kantorApi.masuk(
-      peran: Peran.kantor,
+      peran: Peran.manajer,
       pemilikId: 'KANTOR',
       perangkatId: 'HP-KANTOR',
       pin: pinDemoDefault,
@@ -600,7 +600,7 @@ void main() {
       ag01Api.close();
     });
     final sesiKantor = await kantorApi.masuk(
-      peran: Peran.kantor,
+      peran: Peran.manajer,
       pemilikId: 'KANTOR',
       perangkatId: 'HP-KANTOR',
       pin: pinDemoDefault,
@@ -763,5 +763,77 @@ void main() {
         .where((f) => f.path.endsWith('.json'))
         .length;
     expect(jumlahFile, 1);
+  });
+
+  test('RBAC 4 Peran Kantor: login otomatis dari ID & Separation of Duties (HTTP 403)',
+      () async {
+    final cRbac = CloudService(buatDataContoh(DateTime.now()));
+    final srvRbac = await io.serve(ruteCloud(cRbac), 'localhost', 0);
+    addTearDown(() => srvRbac.close(force: true));
+
+    final keuApi = HttpCloudApi('http://localhost:${srvRbac.port}');
+    final logApi = HttpCloudApi('http://localhost:${srvRbac.port}');
+    final mutuApi = HttpCloudApi('http://localhost:${srvRbac.port}');
+    final mgrApi = HttpCloudApi('http://localhost:${srvRbac.port}');
+    addTearDown(() {
+      keuApi.close();
+      logApi.close();
+      mutuApi.close();
+      mgrApi.close();
+    });
+
+    // Login tanpa menyertakan peran (server otomatis kenali dari ID Pengguna)
+    final sKeu = await keuApi.masuk(
+        pemilikId: 'KEU01', perangkatId: 'HP-KEU01', pin: pinDemoDefault);
+    expect(sKeu.peran, Peran.keuangan);
+    keuApi.aturSesi(token: sKeu.token, idPerangkat: sKeu.perangkatId);
+
+    final sLog = await logApi.masuk(
+        pemilikId: 'LOG01', perangkatId: 'HP-LOG01', pin: pinDemoDefault);
+    expect(sLog.peran, Peran.logistik);
+    logApi.aturSesi(token: sLog.token, idPerangkat: sLog.perangkatId);
+
+    final sMutu = await mutuApi.masuk(
+        pemilikId: 'MUTU01', perangkatId: 'HP-MUTU01', pin: pinDemoDefault);
+    expect(sMutu.peran, Peran.mutu);
+    mutuApi.aturSesi(token: sMutu.token, idPerangkat: sMutu.perangkatId);
+
+    final sMgr = await mgrApi.masuk(
+        pemilikId: 'MGR01', perangkatId: 'HP-MGR01', pin: pinDemoDefault);
+    expect(sMgr.peran, Peran.manajer);
+    mgrApi.aturSesi(token: sMgr.token, idPerangkat: sMgr.perangkatId);
+
+    // KEU01 boleh akses batch & ekspor CSV pembayaran, tapi DITOLAK 403 saat ubah tarif/master
+    expect(await keuApi.daftarBatch(), isNotEmpty);
+    expect(await keuApi.eksporCsv(JenisLaporan.pembayaran), contains('batch_id'));
+    await expectLater(
+      keuApi.tetapkanTarif(
+          biayaTetap: 3000, perKg: const {1: 2000, 2: 3500, 3: 5500}, oleh: 'KEU01'),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
+    await expectLater(
+      keuApi.eksporCsv(JenisLaporan.audit),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
+
+    // LOG01 boleh akses kiriman, tapi DITOLAK 403 saat akses batch bayar
+    expect(await logApi.daftarKiriman(), isNotEmpty);
+    await expectLater(
+      logApi.daftarBatch(),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
+
+    // MUTU01 boleh akses audit, tapi DITOLAK 403 saat ubah tarif
+    expect(await mutuApi.audit(), isNotEmpty);
+    await expectLater(
+      mutuApi.tetapkanTarif(
+          biayaTetap: 3000, perKg: const {1: 2000, 2: 3500, 3: 5500}, oleh: 'MUTU01'),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
+
+    // MGR01 boleh menetapkan tarif baru
+    final vBaru = await mgrApi.tetapkanTarif(
+        biayaTetap: 2500, perKg: const {1: 1500, 2: 3000, 3: 5000}, oleh: 'MGR01');
+    expect(vBaru.biayaTetap, 2500);
   });
 }

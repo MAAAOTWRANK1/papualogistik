@@ -4,9 +4,10 @@ import 'package:papua_core/papua_core.dart';
 import '../umum/widgets.dart';
 import 'kantor_home.dart';
 
-/// Indikator MOV 30 hari terakhir + form input mutu berbasis data master server.
+/// Ringkasan Kinerja 30 hari terakhir + form input mutu/stock opname berbasis data master server.
 class MovTab extends StatelessWidget {
-  const MovTab({super.key});
+  final bool bolehEditMutu;
+  const MovTab({super.key, this.bolehEditMutu = true});
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +28,7 @@ class MovTab extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '$tercapai dari ${d.mov.length} indikator MOV tercapai',
+                    '$tercapai dari ${d.mov.length} indikator Kinerja tercapai',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 22,
@@ -66,30 +67,32 @@ class MovTab extends StatelessWidget {
               ),
             ]),
           ),
-          const Judul('Indikator MOV'),
+          const Judul('Indikator Kinerja'),
           for (final i in d.mov) _KartuIndikator(i),
           const Judul('Indikator pendukung'),
           for (final i in d.pendukung) _KartuIndikator(i),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () async {
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (_) => AppScope(
-                  state: s,
-                  child: _FormInput(
-                    awal: d.input,
-                    barangPokok: master.barang
-                        .where((b) => b.jenis == JenisBarang.pokok)
-                        .toList(),
+          if (bolehEditMutu) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (_) => AppScope(
+                    state: s,
+                    child: _FormInput(
+                      awal: d.input,
+                      barangPokok: master.barang
+                          .where((b) => b.jenis == JenisBarang.pokok)
+                          .toList(),
+                    ),
                   ),
-                ),
-              );
-              if (ok == true) ulang();
-            },
-            icon: const Icon(Icons.edit_note),
-            label: const Text('Isi data stock opname, buku agen, dan biaya'),
-          ),
+                );
+                if (ok == true) ulang();
+              },
+              icon: const Icon(Icons.edit_note),
+              label: const Text('Isi data stock opname, buku agen, dan biaya'),
+            ),
+          ],
           const SizedBox(height: 8),
           const Text(
             'Selisih catatan, tercatat di sistem, dan biaya per transaksi memakai input '

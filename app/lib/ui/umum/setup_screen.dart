@@ -36,622 +36,597 @@ String? parseQrPairingUrl(String raw) {
       : kandidat;
 }
 
-/// Layar awal: konfigurasi server lokal (Wi-Fi/Hotspot) dan masuk ke peran
-/// perangkat (Agen, Toko, Kantor) dengan proteksi PIN.
-class SetupScreen extends StatelessWidget {
+/// Layar Masuk (Login) realistis: Pengaturan Koneksi Server + QR Pairing
+/// di bagian atas, serta form ID Pengguna + PIN (server mengenali peran otomatis).
+class SetupScreen extends StatefulWidget {
   const SetupScreen({super.key});
 
-  Future<void> _bukaDialogMasuk(
-    BuildContext context,
-    Peran peran,
-    String pemilikId,
-    String namaTampil,
-  ) async {
-    final s = AppScope.of(context);
-    final auth = s.statusAuthTersedia;
-    final perluKlaimKantor =
-        peran == Peran.kantor && auth != null && !auth.kantorTerdaftar;
-
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => AppScope(
-        state: s,
-        child: _DialogPinMasuk(
-          peran: peran,
-          pemilikId: pemilikId,
-          namaTampil: namaTampil,
-          klaimKantorBaru: perluKlaimKantor,
-        ),
-      ),
-    );
-  }
-
   @override
-  Widget build(BuildContext context) {
-    final s = AppScope.of(context);
-    final m = s.masterTersedia;
-    final auth = s.statusAuthTersedia;
-    String namaKampung(String id) => m?.kampungById[id]?.nama ?? id;
-
-    Widget pilihan(Peran p, String id, String nama, String ket, IconData ikon,
-        {bool akhir = false}) {
-      final punyaPin = auth?.punyaPin(p, id);
-      final kantorBelumKlaim =
-          p == Peran.kantor && auth != null && !auth.kantorTerdaftar;
-      return Column(children: [
-        ListTile(
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          leading: Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: Warna.utamaMuda,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(ikon, color: Warna.utama),
-          ),
-          title: Text(nama),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(ket),
-              if (kantorBelumKlaim) ...[
-                const SizedBox(height: 4),
-                const Lencana('Buat PIN Admin pertama', warna: Warna.emas),
-              ] else if (punyaPin == false) ...[
-                const SizedBox(height: 4),
-                const Lencana('PIN belum diatur Kantor', warna: Warna.kuning),
-              ] else if (punyaPin == true) ...[
-                const SizedBox(height: 4),
-                const Lencana('Terlindungi PIN', warna: Warna.hijau),
-              ],
-            ],
-          ),
-          trailing: const Icon(Icons.lock_open_rounded,
-              size: 18, color: Warna.redup),
-          onTap: () => _bukaDialogMasuk(context, p, id, nama),
-        ),
-        if (!akhir) const Divider(indent: 76),
-      ]);
-    }
-
-    Widget grup(String judul, List<Widget> isi) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Seksi(judul),
-            Card(
-                margin: EdgeInsets.zero,
-                clipBehavior: Clip.antiAlias,
-                child: Column(children: isi)),
-          ],
-        );
-
-    final daftarAgen = m?.agenAktif ?? const <Agen>[];
-    final daftarToko = m?.tokoAktif ?? const <Toko>[];
-
-    return Scaffold(
-      body: ListView(padding: EdgeInsets.zero, children: [
-        NokenPatternHeader(
-          child: SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 28),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                          color: Warna.emas,
-                          borderRadius: BorderRadius.circular(18)),
-                      child: const Icon(Icons.local_shipping_rounded,
-                          color: Colors.white, size: 30),
-                    ),
-                    const SizedBox(height: 18),
-                    const Text('PapuaLogistik Digital',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 28,
-                            fontWeight: FontWeight.w800,
-                            height: 1.1)),
-                    const SizedBox(height: 6),
-                    Text(
-                        'Distribusi Pegunungan Tengah yang aman ber-PIN & tetap jalan tanpa sinyal.',
-                        style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.88),
-                            fontSize: 15)),
-                    const SizedBox(height: 22),
-                    const _Alur(),
-                  ]),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Seksi('Koneksi server'),
-            const _KoneksiCard(),
-            if (s.mode == ModeKoneksi.server && m == null) ...[
-              const SizedBox(height: 12),
-              Kotak(
-                warna: Warna.kuningMuda,
-                garis: Warna.kuning,
-                child: const Text(
-                  'Masukkan alamat IP laptop server di jaringan Wi-Fi / Hotspot lokal, '
-                  'lalu ketuk "Tes & Muat Daftar Perangkat" untuk mengunduh daftar agen dan toko.',
-                  style: TextStyle(fontSize: 13),
-                ),
-              ),
-            ] else ...[
-              if (daftarAgen.isNotEmpty)
-                grup('Masuk sebagai agen distribusi', [
-                  for (final (i, a) in daftarAgen.indexed)
-                    pilihan(
-                      Peran.agen,
-                      a.id,
-                      a.nama,
-                      '${a.id} · ${a.kampungIds.map(namaKampung).join(', ')}',
-                      Icons.person_pin_circle_rounded,
-                      akhir: i == daftarAgen.length - 1,
-                    ),
-                ]),
-              if (daftarToko.isNotEmpty)
-                grup('Masuk sebagai toko kampung', [
-                  for (final (i, t) in daftarToko.indexed)
-                    pilihan(
-                      Peran.toko,
-                      t.id,
-                      t.nama,
-                      '${t.id} · ${namaKampung(t.kampungId)}',
-                      Icons.storefront_rounded,
-                      akhir: i == daftarToko.length - 1,
-                    ),
-                ]),
-              grup('Masuk sebagai kantor koperasi', [
-                pilihan(
-                  Peran.kantor,
-                  'KANTOR',
-                  'Dashboard kantor',
-                  'Logistik, keuangan, mutu, master data & PIN',
-                  Icons.space_dashboard_rounded,
-                  akhir: true,
-                ),
-              ]),
-            ],
-            if (!modeProduksi && s.mode == ModeKoneksi.demo) ...[
-              const SizedBox(height: 16),
-              Text(
-                'Mode demo aktif (PIN contoh: $pinDemoDefault). '
-                'Pada mode Server lapangan, Admin Kantor mengatur PIN tiap perangkat.',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ]),
-        ),
-      ]),
-    );
-  }
+  State<SetupScreen> createState() => _SetupScreenState();
 }
 
-class _DialogPinMasuk extends StatefulWidget {
-  final Peran peran;
-  final String pemilikId;
-  final String namaTampil;
-  final bool klaimKantorBaru;
-
-  const _DialogPinMasuk({
-    required this.peran,
-    required this.pemilikId,
-    required this.namaTampil,
-    required this.klaimKantorBaru,
-  });
-
-  @override
-  State<_DialogPinMasuk> createState() => _DialogPinMasukState();
-}
-
-class _DialogPinMasukState extends State<_DialogPinMasuk> {
-  final _pin = TextEditingController();
-  final _konfirmasi = TextEditingController();
-  bool _loading = false;
+class _SetupScreenState extends State<SetupScreen> {
+  final _idCtrl = TextEditingController();
+  final _pinCtrl = TextEditingController();
+  final _urlCtrl = TextEditingController();
+  final _kunciCtrl = TextEditingController();
+  bool _sembunyiPin = true;
+  bool _memuat = false;
+  bool _bukaKoneksi = false;
   String? _galat;
+  bool _initCtrl = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initCtrl) {
+      final s = AppScope.of(context);
+      _urlCtrl.text = s.url;
+      _kunciCtrl.text = s.kunci;
+      _bukaKoneksi = s.mode == ModeKoneksi.server && !s.serverTerhubung;
+      _initCtrl = true;
+    }
+  }
 
   @override
   void dispose() {
-    _pin.dispose();
-    _konfirmasi.dispose();
+    _idCtrl.dispose();
+    _pinCtrl.dispose();
+    _urlCtrl.dispose();
+    _kunciCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _masuk() async {
     final s = AppScope.of(context);
-    final pin = _pin.text.trim();
+    final id = _idCtrl.text.trim().toUpperCase();
+    final pin = _pinCtrl.text.trim();
+    if (id.isEmpty) {
+      setState(() => _galat = 'Masukkan ID Pengguna (contoh: AG01, TK01, KEU01)');
+      return;
+    }
     if (!RegExp(r'^\d{4,8}$').hasMatch(pin)) {
       setState(() => _galat = 'PIN harus berupa 4 sampai 8 digit angka');
       return;
     }
-    if (widget.klaimKantorBaru && pin != _konfirmasi.text.trim()) {
-      setState(() => _galat = 'Konfirmasi PIN tidak cocok');
-      return;
-    }
     setState(() {
-      _loading = true;
+      _memuat = true;
       _galat = null;
     });
     try {
-      if (widget.klaimKantorBaru) {
-        await s.klaimKantorDenganPin(pin);
-      } else {
-        await s.masukDenganPin(widget.peran, widget.pemilikId, pin);
-      }
-      if (mounted) Navigator.pop(context);
+      await s.masukDenganIdPin(id, pin);
     } catch (e) {
       if (mounted) {
         setState(() {
-          _loading = false;
-          _galat = '$e';
+          _memuat = false;
+          _galat = e is ApiException ? e.pesan : '$e';
         });
       }
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Future<void> _simpanDanCekServer() async {
     final s = AppScope.of(context);
-    final isDemo = s.mode == ModeKoneksi.demo;
-    return AlertDialog(
-      title: Text(widget.klaimKantorBaru
-          ? 'Buat PIN Admin Kantor'
-          : 'Verifikasi PIN Perangkat'),
-      content: SingleChildScrollView(
-        child: Column(
+    final u = _urlCtrl.text.trim();
+    if (u.isEmpty) {
+      tampilkanPesan(context, 'Alamat server belum diisi', galat: true);
+      return;
+    }
+    await s.aturKoneksi(
+      ModeKoneksi.server,
+      url: u,
+      kunci: _kunciCtrl.text.trim(),
+    );
+    await s.cekServerDanMuatMaster();
+    if (!mounted) return;
+    if (s.serverTerhubung) {
+      tampilkanPesan(context, 'Terhubung ke server: $u');
+      setState(() => _bukaKoneksi = false);
+    } else if (s.galatServer != null) {
+      tampilkanPesan(context, s.galatServer!, galat: true);
+    }
+  }
+
+  Future<void> _pindaiQrPairing() async {
+    final hasil = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const _PindaiQrPairingScreen()),
+    );
+    if (hasil == null || !mounted) return;
+    final urlParsed = parseQrPairingUrl(hasil);
+    if (urlParsed == null) {
+      tampilkanPesan(context, 'QR tidak berisi alamat server yang valid',
+          galat: true);
+      return;
+    }
+    _urlCtrl.text = urlParsed;
+    await _simpanDanCekServer();
+  }
+
+  Future<void> _klaimManajerPertama() async {
+    final s = AppScope.of(context);
+    final pin1 = TextEditingController();
+    final pin2 = TextEditingController();
+    String? err;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Aktifkan Manajer Koperasi (MGR01)'),
+          content: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                widget.klaimKantorBaru
-                    ? 'Server baru belum memiliki PIN Kantor. Buat PIN 4-8 digit untuk mengamankan Dashboard Kantor dan mengelola PIN Agen/Toko.'
-                    : 'Masuk sebagai ${widget.namaTampil} (${widget.pemilikId})',
-                style: Theme.of(context).textTheme.bodySmall,
+              const Text(
+                'Buat PIN Manajer pertama (4–8 digit) untuk mengelola master data, tarif, dan PIN perangkat lain.',
+                style: TextStyle(fontSize: 13),
               ),
-              if (isDemo) ...[
-                const SizedBox(height: 8),
-                Kotak(
-                  warna: Warna.utamaMuda,
-                  garis: Warna.utama.withValues(alpha: 0.3),
-                  padding: const EdgeInsets.all(10),
-                  child: const Text(
-                    'Mode Demo · PIN contoh: $pinDemoDefault',
-                    style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: Warna.utama),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               TextField(
-                controller: _pin,
-                autofocus: true,
+                controller: pin1,
+                keyboardType: TextInputType.number,
                 obscureText: true,
                 maxLength: 8,
+                decoration: const InputDecoration(
+                    labelText: 'PIN Baru (4–8 digit)', counterText: ''),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: pin2,
                 keyboardType: TextInputType.number,
+                obscureText: true,
+                maxLength: 8,
                 decoration: InputDecoration(
-                  labelText: widget.klaimKantorBaru
-                      ? 'PIN Admin baru (4-8 digit)'
-                      : 'Masukkan PIN (4-8 digit)',
-                  prefixIcon: const Icon(Icons.pin_rounded),
+                  labelText: 'Ulangi PIN Baru',
+                  counterText: '',
+                  errorText: err,
                 ),
-                onSubmitted: (_) {
-                  if (!widget.klaimKantorBaru) _submit();
-                },
               ),
-              if (widget.klaimKantorBaru) ...[
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _konfirmasi,
-                  obscureText: true,
-                  maxLength: 8,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Ulangi PIN Admin',
-                    prefixIcon: Icon(Icons.verified_user_rounded),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final p1 = pin1.text.trim();
+                if (!RegExp(r'^\d{4,8}$').hasMatch(p1)) {
+                  setD(() => err = 'PIN harus 4–8 digit angka');
+                  return;
+                }
+                if (p1 != pin2.text.trim()) {
+                  setD(() => err = 'Konfirmasi PIN tidak cocok');
+                  return;
+                }
+                try {
+                  await s.klaimKantorDenganPin(p1);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                } catch (e) {
+                  setD(() => err = e is ApiException ? e.pesan : '$e');
+                }
+              },
+              child: const Text('Simpan & Masuk'),
+            ),
+          ],
+        ),
+      ),
+    );
+    pin1.dispose();
+    pin2.dispose();
+  }
+
+  void _bukaDaftarAkunDemo() {
+    const akunDemo = [
+      ('AG01', 'Agen Distribusi · Yosep Wenda (Kurima)', Icons.person_pin_circle),
+      ('AG02', 'Agen Distribusi · Maria Kogoya (Bokondini)', Icons.person_pin_circle),
+      ('TK01', 'Toko Kampung · Toko Kurima Jaya', Icons.storefront),
+      ('TK02', 'Toko Kampung · Kios Kayo', Icons.storefront),
+      ('KEU01', 'Keuangan · Batch Pembayaran & CSV', Icons.payments),
+      ('LOG01', 'Logistik · Status Kiriman & Estafet', Icons.local_shipping),
+      ('MUTU01', 'Petugas Mutu · Stock Opname & Audit', Icons.fact_check),
+      ('MGR01', 'Manajer Koperasi · Akses Penuh', Icons.admin_panel_settings),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.65,
+          maxChildSize: 0.9,
+          builder: (_, scrollCtrl) => ListView(
+            controller: scrollCtrl,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            children: [
+              const Text(
+                'Daftar Akun Demo (PIN: $pinDemoDefault)',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Ketuk satu akun untuk mengisi otomatis ID Pengguna dan PIN.',
+                style: TextStyle(fontSize: 12.5, color: Warna.redup),
+              ),
+              const SizedBox(height: 10),
+              for (final (id, ket, ikon) in akunDemo)
+                ListTile(
+                  dense: true,
+                  leading: CircleAvatar(
+                    backgroundColor: Warna.utamaMuda,
+                    foregroundColor: Warna.utama,
+                    child: Icon(ikon, size: 20),
                   ),
-                  onSubmitted: (_) => _submit(),
+                  title: Text(id,
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                  subtitle: Text(ket, style: const TextStyle(fontSize: 12)),
+                  trailing: const Icon(Icons.login_rounded, size: 18),
+                  onTap: () {
+                    _idCtrl.text = id;
+                    _pinCtrl.text = pinDemoDefault;
+                    setState(() => _galat = null);
+                    Navigator.pop(ctx);
+                  },
                 ),
-              ],
-              if (_galat != null) ...[
-                const SizedBox(height: 10),
-                Kotak(
-                  warna: Warna.aksenMuda,
-                  garis: Warna.aksen,
-                  padding: const EdgeInsets.all(10),
-                  child: Text(_galat!,
-                      style: const TextStyle(
-                          fontSize: 12.5,
-                          color: Warna.aksen,
-                          fontWeight: FontWeight.w600)),
-                ),
-              ],
-            ]),
+            ],
+          ),
+        ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _loading ? null : () => Navigator.pop(context),
-          child: const Text('Batal'),
-        ),
-        FilledButton.icon(
-          onPressed: _loading ? null : _submit,
-          icon: _loading
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: Colors.white))
-              : const Icon(Icons.login_rounded),
-          label: Text(widget.klaimKantorBaru ? 'Simpan & Masuk' : 'Masuk'),
-        ),
-      ],
     );
-  }
-}
-
-/// Ilustrasi kecil arsitektur: kampung -> hub -> cloud.
-class _Alur extends StatelessWidget {
-  const _Alur();
-  @override
-  Widget build(BuildContext context) {
-    Widget simpul(IconData i, String t) => Column(children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.14),
-                shape: BoxShape.circle),
-            child: Icon(i, color: Colors.white, size: 22),
-          ),
-          const SizedBox(height: 6),
-          Text(t,
-              style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.85), fontSize: 12)),
-        ]);
-    Widget garis() => Expanded(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 20),
-            child: Container(
-                height: 2, color: Colors.white.withValues(alpha: 0.25)),
-          ),
-        );
-    return Row(children: [
-      simpul(Icons.phone_android_rounded, 'Kampung'),
-      garis(),
-      simpul(Icons.cell_tower_rounded, 'Hub'),
-      garis(),
-      simpul(Icons.cloud_rounded, 'Server'),
-    ]);
-  }
-}
-
-class _KoneksiCard extends StatefulWidget {
-  const _KoneksiCard();
-  @override
-  State<_KoneksiCard> createState() => _KoneksiCardState();
-}
-
-class _KoneksiCardState extends State<_KoneksiCard> {
-  final TextEditingController _url = TextEditingController();
-  final TextEditingController _kunci = TextEditingController();
-  bool _inisial = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_inisial) {
-      final s = AppScope.of(context);
-      _url.text = s.url;
-      _kunci.text = s.kunci;
-      _inisial = true;
-    }
-  }
-
-  @override
-  void dispose() {
-    _url.dispose();
-    _kunci.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pindaiQrServer() async {
-    final s = AppScope.of(context);
-    final urlHasil = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(builder: (_) => const _PindaiQrServerScreen()),
-    );
-    if (urlHasil == null || !mounted) return;
-    _url.text = urlHasil;
-    await s.aturKoneksi(ModeKoneksi.server, url: urlHasil);
-    await s.cekServerDanMuatMaster();
   }
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (!modeProduksi) ...[
-            SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<ModeKoneksi>(
-                segments: const [
-                  ButtonSegment(
-                      value: ModeKoneksi.demo,
-                      label: Text('Demo'),
-                      icon: Icon(Icons.science)),
-                  ButtonSegment(
-                      value: ModeKoneksi.server,
-                      label: Text('Server'),
-                      icon: Icon(Icons.dns)),
+    final auth = s.statusAuthTersedia;
+    final belumAdaManajer = auth != null && !auth.kantorTerdaftar;
+
+    return Scaffold(
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          children: [
+            NokenPatternHeader(
+              borderRadius: BorderRadius.circular(radiusKartu),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(Icons.local_shipping_rounded,
+                              color: Colors.white),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'PapuaLogistik Digital',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                'Koperasi Logistik Pegunungan Tengah',
+                                style: TextStyle(
+                                  color: Warna.emasMuda,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const ServerStatusBadge(terang: true),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Kartu Pengaturan Koneksi Server + QR Pairing (ringkas & dapat dilipat)
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: ExpansionTile(
+                shape: const Border(),
+                initiallyExpanded: _bukaKoneksi,
+                onExpansionChanged: (v) => setState(() => _bukaKoneksi = v),
+                leading: Icon(
+                  s.mode == ModeKoneksi.demo
+                      ? Icons.phonelink_setup_rounded
+                      : (s.serverTerhubung
+                          ? Icons.wifi_rounded
+                          : Icons.wifi_off_rounded),
+                  color: s.mode == ModeKoneksi.server && !s.serverTerhubung
+                      ? Warna.aksen
+                      : Warna.utama,
+                ),
+                title: const Text('Koneksi Server',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                  s.mode == ModeKoneksi.demo
+                      ? 'Mode Demo (data simulasi di HP)'
+                      : (s.serverTerhubung
+                          ? 'Terhubung · ${s.url}'
+                          : 'Belum terhubung · ${s.url}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (!modeProduksi) ...[
+                          SegmentedButton<ModeKoneksi>(
+                            segments: const [
+                              ButtonSegment(
+                                value: ModeKoneksi.demo,
+                                label: Text('Mode Demo'),
+                                icon: Icon(Icons.smartphone_rounded, size: 16),
+                              ),
+                              ButtonSegment(
+                                value: ModeKoneksi.server,
+                                label: Text('Server Lokal'),
+                                icon: Icon(Icons.dns_rounded, size: 16),
+                              ),
+                            ],
+                            selected: {s.mode},
+                            onSelectionChanged: (sel) =>
+                                s.aturKoneksi(sel.first),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        if (s.mode == ModeKoneksi.server) ...[
+                          FilledButton.tonalIcon(
+                            onPressed: _pindaiQrPairing,
+                            icon: const Icon(Icons.qr_code_scanner_rounded),
+                            label: const Text('Pindai QR Server Laptop'),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _urlCtrl,
+                            keyboardType: TextInputType.url,
+                            decoration: const InputDecoration(
+                              labelText: 'URL Server Laptop',
+                              hintText: 'http://192.168.43.1:8080',
+                              prefixIcon: Icon(Icons.link_rounded),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _kunciCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Kunci API (opsional)',
+                              prefixIcon: Icon(Icons.vpn_key_outlined),
+                            ),
+                          ),
+                          if (s.galatServer != null) ...[
+                            const SizedBox(height: 8),
+                            Text(s.galatServer!,
+                                style: const TextStyle(
+                                    fontSize: 12, color: Warna.aksen)),
+                          ],
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            onPressed: s.sedangCekServer
+                                ? null
+                                : _simpanDanCekServer,
+                            icon: s.sedangCekServer
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2, color: Colors.white),
+                                  )
+                                : const Icon(Icons.check_circle_outline),
+                            label: const Text('Simpan & Cek Koneksi'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ],
-                selected: {s.mode},
-                onSelectionChanged: (v) => s.aturKoneksi(v.first),
               ),
             ),
-            const SizedBox(height: 12),
-          ],
-          if (s.mode == ModeKoneksi.demo)
-            Text(
-                'Hub dan server berjalan di dalam aplikasi. Cocok untuk pelatihan & demo tanpa laptop.',
-                style: Theme.of(context).textTheme.bodySmall)
-          else ...[
-            TextField(
-              controller: _url,
-              decoration: const InputDecoration(
-                labelText: 'URL Server Laptop / Hub',
-                hintText: 'http://192.168.43.1:8080',
-                helperText:
-                    'Samakan Wi-Fi/Hotspot dengan laptop. Cek IP di terminal server.',
-              ),
-              keyboardType: TextInputType.url,
-              onChanged: (v) => s.aturKoneksi(ModeKoneksi.server, url: v),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _kunci,
-              decoration: const InputDecoration(
-                  labelText: 'Kunci API (opsional, isi jika server pakai --kunci)'),
-              obscureText: true,
-              onChanged: (v) => s.aturKoneksi(ModeKoneksi.server, kunci: v),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: s.sedangCekServer ? null : _pindaiQrServer,
-              icon: const Icon(Icons.qr_code_scanner_rounded),
-              label: const Text('Pindai QR Server Laptop'),
-            ),
-            const SizedBox(height: 8),
-            FilledButton.icon(
-              onPressed: s.sedangCekServer ? null : s.cekServerDanMuatMaster,
-              icon: s.sedangCekServer
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.wifi_find_rounded),
-              label: const Text('Tes & Muat Daftar Perangkat'),
-            ),
-            if (s.infoServer != null) ...[
-              const SizedBox(height: 10),
-              Kotak(
-                warna: Warna.hijauMuda,
-                garis: Warna.hijau,
-                padding: const EdgeInsets.all(10),
-                child: Row(children: [
-                  const Icon(Icons.check_circle_rounded,
-                      color: Warna.hijau, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: Text(s.infoServer!,
-                          style: const TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w600))),
-                ]),
-              ),
-            ],
-            if (s.galatServer != null) ...[
-              const SizedBox(height: 10),
-              Kotak(
-                warna: Warna.aksenMuda,
-                garis: Warna.aksen,
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+
+            const SizedBox(height: 14),
+
+            // Banner aktivasi awal jika server produksi belum memiliki PIN Manajer
+            if (belumAdaManajer) ...[
+              Card(
+                color: Warna.emasMuda.withValues(alpha: 0.35),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Icon(Icons.error_outline,
-                          color: Warna.aksen, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: Text(s.galatServer!,
-                              style: const TextStyle(fontSize: 12.5))),
-                    ]),
+                      const Text(
+                        'Pengaturan Awal Server',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Server ini belum memiliki PIN Manajer Koperasi (MGR01). Aktifkan akun Manajer pertama terlebih dahulu.',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: _klaimManajerPertama,
+                        icon: const Icon(Icons.admin_panel_settings_rounded),
+                        label: const Text('Buat PIN Manajer Pertama (MGR01)'),
+                      ),
+                    ],
+                  ),
+                ),
               ),
+              const SizedBox(height: 14),
             ],
+
+            // Form Utama: ID Pengguna + PIN
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Masuk ke Aplikasi',
+                      style:
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Masukkan ID Pengguna dan PIN. Sistem otomatis mengenali peran Anda.',
+                      style: TextStyle(fontSize: 12.5, color: Warna.redup),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _idCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'ID Pengguna',
+                        hintText: 'Contoh: AG01, TK01, KEU01, LOG01, MUTU01, MGR01',
+                        prefixIcon: Icon(Icons.badge_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _pinCtrl,
+                      keyboardType: TextInputType.number,
+                      obscureText: _sembunyiPin,
+                      maxLength: 8,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _masuk(),
+                      decoration: InputDecoration(
+                        labelText: 'PIN (4–8 digit)',
+                        counterText: '',
+                        prefixIcon: const Icon(Icons.pin_outlined),
+                        suffixIcon: IconButton(
+                          icon: Icon(_sembunyiPin
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined),
+                          onPressed: () =>
+                              setState(() => _sembunyiPin = !_sembunyiPin),
+                        ),
+                      ),
+                    ),
+                    if (_galat != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Warna.aksen.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _galat!,
+                          style: const TextStyle(
+                              color: Warna.aksen,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: _memuat ? null : _masuk,
+                      icon: _memuat
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.login_rounded),
+                      label: const Text('Masuk'),
+                    ),
+                    if (!modeProduksi) ...[
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: _bukaDaftarAkunDemo,
+                        icon: const Icon(Icons.groups_2_outlined, size: 18),
+                        label: const Text('Daftar Akun Demo'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ],
-        ]),
+        ),
       ),
     );
   }
 }
 
-/// Layar kamera pemindai QR Pairing server laptop (`{"url":"http://192.168.x.x:8080"}`).
-class _PindaiQrServerScreen extends StatefulWidget {
-  const _PindaiQrServerScreen();
+/// Layar pemindai kamera QR untuk pairing URL server laptop secara instan.
+class _PindaiQrPairingScreen extends StatefulWidget {
+  const _PindaiQrPairingScreen();
 
   @override
-  State<_PindaiQrServerScreen> createState() => _PindaiQrServerScreenState();
+  State<_PindaiQrPairingScreen> createState() => _PindaiQrPairingScreenState();
 }
 
-class _PindaiQrServerScreenState extends State<_PindaiQrServerScreen> {
-  final _ctrl = MobileScannerController();
+class _PindaiQrPairingScreenState extends State<_PindaiQrPairingScreen> {
   bool _selesai = false;
-  String? _galat;
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  void _onDetect(BarcodeCapture capture) {
-    if (_selesai) return;
-    for (final b in capture.barcodes) {
-      final raw = b.rawValue;
-      if (raw == null || raw.isEmpty) continue;
-      final url = parseQrPairingUrl(raw);
-      if (url != null) {
-        _selesai = true;
-        Navigator.pop(context, url);
-        return;
-      } else {
-        setState(() => _galat = 'QR tidak dikenali. Pindai QR Pairing dari server laptop.');
-      }
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Pindai QR Server Laptop')),
-      body: Stack(children: [
-        MobileScanner(controller: _ctrl, onDetect: _onDetect),
-        Positioned(
-          left: 16,
-          right: 16,
-          bottom: 24,
-          child: Card(
-            child: Padding(
+      body: Stack(
+        children: [
+          MobileScanner(
+            onDetect: (capture) {
+              if (_selesai) return;
+              for (final b in capture.barcodes) {
+                final v = b.rawValue;
+                if (v != null && v.trim().isNotEmpty) {
+                  _selesai = true;
+                  Navigator.pop(context, v.trim());
+                  return;
+                }
+              }
+            },
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              margin: const EdgeInsets.all(20),
               padding: const EdgeInsets.all(14),
-              child: Text(
-                _galat ??
-                    'Arahkan kamera ke QR Code di terminal laptop atau halaman /pairing.',
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'Arahkan kamera ke QR Code di terminal laptop atau halaman /pairing.',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: _galat != null ? Warna.aksen : Warna.tinta,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: TextStyle(color: Colors.white, fontSize: 13),
               ),
             ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 }

@@ -66,11 +66,11 @@ class _Isi extends StatelessWidget {
           subtitle: Text(
               '${demo ? 'Mode demo' : 'Server ${s.url}'} · Sesi terverifikasi PIN'),
         ),
-        if (s.peran == Peran.kantor)
+        if (s.peran == Peran.manajer)
           ListTile(
             leading: const Icon(Icons.lock_reset_rounded, color: Warna.utama),
-            title: const Text('Ubah PIN Admin Kantor'),
-            subtitle: const Text('Ganti PIN akses Dashboard Kantor di server'),
+            title: const Text('Ubah PIN Manajer Koperasi'),
+            subtitle: const Text('Ganti PIN akses Manajer (MGR01) di server'),
             onTap: () => _ubahPinKantor(context),
           ),
         ListTile(
@@ -232,10 +232,10 @@ class _DialogUbahPinKantorState extends State<_DialogUbahPinKantor> {
     });
     try {
       await s.cloudApi.aturPinPerangkat(
-        peran: Peran.kantor,
-        pemilikId: 'KANTOR',
+        peran: Peran.manajer,
+        pemilikId: idAkunManajer,
         pinBaru: baru,
-        oleh: 'Admin Kantor',
+        oleh: 'Manajer Koperasi',
         kecualiToken: s.tokenSesi,
       );
       await s.perbaruiPinLokalSetelahUbah(baru);

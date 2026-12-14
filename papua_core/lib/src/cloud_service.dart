@@ -181,7 +181,43 @@ class CloudService implements CloudApi {
 
   bool get _kantorSudahPunyaPin =>
       _pinKantorEnvHash != null ||
-      state.pinHash.containsKey(kunciPinPeran(Peran.kantor, 'KANTOR'));
+      state.pinHash.containsKey(kunciPinPeran(Peran.manajer, idAkunManajer)) ||
+      state.pinHash.containsKey('kantor:KANTOR');
+
+  /// Menyelesaikan `(Peran, pemilikId)` secara otomatis dari ID Pengguna.
+  (Peran, String) _selesaikanIdentitas(String pemilikId, {Peran? peranOpsional}) {
+    final id = pemilikId.trim().toUpperCase();
+    if (id.isEmpty) {
+      throw const ApiException('ID pengguna wajib diisi', statusCode: 400);
+    }
+    if (peranOpsional != null) {
+      final normId = (peranOpsional == Peran.manajer && id == 'KANTOR')
+          ? idAkunManajer
+          : id;
+      return (peranOpsional, normId);
+    }
+    if (id == 'KANTOR') return (Peran.manajer, idAkunManajer);
+    for (final a in state.agen) {
+      if (a.id.toUpperCase() == id) return (Peran.agen, a.id);
+    }
+    for (final t in state.toko) {
+      if (t.id.toUpperCase() == id) return (Peran.toko, t.id);
+    }
+    for (final (p, defId, _) in daftarAkunKantorDefault) {
+      if (defId == id) return (p, defId);
+    }
+    for (final k in state.pinHash.keys) {
+      final idx = k.indexOf(':');
+      if (idx > 0 && k.substring(idx + 1).toUpperCase() == id) {
+        return (parsePeran(k.substring(0, idx)), id);
+      }
+    }
+    if (id.startsWith('KEU')) return (Peran.keuangan, id);
+    if (id.startsWith('LOG')) return (Peran.logistik, id);
+    if (id.startsWith('MUTU')) return (Peran.mutu, id);
+    if (id.startsWith('MGR')) return (Peran.manajer, id);
+    throw ApiException('ID pengguna "$id" tidak terdaftar', statusCode: 404);
+  }
 
   @override
   Future<StatusAuth> statusAuth() async => StatusAuth(
@@ -189,7 +225,7 @@ class CloudService implements CloudApi {
         pinAktif: {
           for (final k in state.pinHash.keys) k: true,
           if (_pinKantorEnvHash != null)
-            kunciPinPeran(Peran.kantor, 'KANTOR'): true,
+            kunciPinPeran(Peran.manajer, idAkunManajer): true,
         },
       );
 
@@ -201,7 +237,7 @@ class CloudService implements CloudApi {
       writeLock.jalankan(() async {
         if (_kantorSudahPunyaPin) {
           throw const ApiException(
-            'PIN Admin Kantor sudah terdaftar. Gunakan PIN yang ada untuk masuk.',
+            'PIN Manajer Koperasi sudah terdaftar. Gunakan PIN yang ada untuk masuk.',
             statusCode: 409,
           );
         }
@@ -211,17 +247,19 @@ class CloudService implements CloudApi {
         }
         validasiFormatPin(pin);
         final hashBaru = hashPin(pin);
-        state.pinHash[kunciPinPeran(Peran.kantor, 'KANTOR')] = hashBaru;
+        state.pinHash[kunciPinPeran(Peran.manajer, idAkunManajer)] = hashBaru;
         final sesi = SesiPerangkat(
           token: buatTokenSesi(),
-          peran: Peran.kantor,
-          pemilikId: 'KANTOR',
+          peran: Peran.manajer,
+          pemilikId: idAkunManajer,
           perangkatId: devId,
           dibuat: clock(),
-          kunciEstafet: turunkanKunciEstafet(hashBaru, Peran.kantor, 'KANTOR'),
+          kunciEstafet:
+              turunkanKunciEstafet(hashBaru, Peran.manajer, idAkunManajer),
         );
         state.sesi[sesi.token] = sesi;
-        _log('KANTOR', 'KLAIM KANTOR', 'PIN Admin Kantor pertama berhasil dibuat',
+        _log(idAkunManajer, 'KLAIM KANTOR',
+            'PIN Manajer Koperasi ($idAkunManajer) pertama berhasil dibuat',
             devId);
         _changed();
         return sesi;
@@ -229,7 +267,7 @@ class CloudService implements CloudApi {
 
   @override
   Future<SesiPerangkat> masuk({
-    required Peran peran,
+    Peran? peran,
     required String pemilikId,
     required String perangkatId,
     required String pin,
@@ -240,8 +278,9 @@ class CloudService implements CloudApi {
           throw const ApiException('ID perangkat wajib diisi');
         }
         validasiFormatPin(pin);
-        final idPemilik = peran == Peran.kantor ? 'KANTOR' : pemilikId.trim();
-        if (peran == Peran.agen) {
+        final (peranAsli, idPemilik) =
+            _selesaikanIdentitas(pemilikId, peranOpsional: peran);
+        if (peranAsli == Peran.agen) {
           final agen = state.agen.where((a) => a.id == idPemilik).firstOrNull;
           if (agen == null) {
             throw ApiException('Agen $idPemilik tidak terdaftar',
@@ -249,12 +288,12 @@ class CloudService implements CloudApi {
           }
           if (!agen.aktif) {
             throw ApiException(
-              'Akun agen $idPemilik sedang dinonaktifkan oleh Admin Kantor',
+              'Akun agen $idPemilik sedang dinonaktifkan oleh Manajer Koperasi',
               statusCode: 403,
             );
           }
         }
-        if (peran == Peran.toko) {
+        if (peranAsli == Peran.toko) {
           final toko = state.toko.where((t) => t.id == idPemilik).firstOrNull;
           if (toko == null) {
             throw ApiException('Toko $idPemilik tidak terdaftar',
@@ -262,29 +301,31 @@ class CloudService implements CloudApi {
           }
           if (!toko.aktif) {
             throw ApiException(
-              'Akun toko $idPemilik sedang dinonaktifkan oleh Admin Kantor',
+              'Akun toko $idPemilik sedang dinonaktifkan oleh Manajer Koperasi',
               statusCode: 403,
             );
           }
         }
-        final kunci = kunciPinPeran(peran, idPemilik);
+        final kunci = kunciPinPeran(peranAsli, idPemilik);
         final tersimpan = state.pinHash[kunci] ??
-            (peran == Peran.kantor ? _pinKantorEnvHash : null);
+            (peranAsli == Peran.manajer
+                ? (state.pinHash['kantor:KANTOR'] ?? _pinKantorEnvHash)
+                : null);
         if (tersimpan == null) {
           throw ApiException(
-            peran == Peran.kantor
-                ? 'PIN Admin Kantor belum dibuat. Lakukan pengaturan awal Kantor.'
-                : 'PIN untuk ${peran.name} $idPemilik belum diatur oleh Admin Kantor.',
+            peranAsli == Peran.manajer
+                ? 'PIN Manajer Koperasi belum dibuat. Lakukan pengaturan awal.'
+                : 'PIN untuk ${peranAsli.label} ($idPemilik) belum diatur oleh Manajer Koperasi.',
             statusCode: 403,
           );
         }
         if (!verifikasiPin(pin, tersimpan)) {
-          _log(idPemilik, 'LOGIN GAGAL', 'Percobaan PIN salah (${peran.name})',
+          _log(idPemilik, 'LOGIN GAGAL', 'Percobaan PIN salah (${peranAsli.name})',
               devId);
           // Tidak memanggil _changed() pada login gagal untuk mencegah
           // write-amplification DoS ke SQLite saat percobaan brute-force.
           throw const ApiException(
-              'PIN salah. Periksa kembali PIN perangkat Anda.',
+              'PIN salah. Periksa kembali ID Pengguna & PIN Anda.',
               statusCode: 401);
         }
         // Bersihkan sesi yang sudah kedaluwarsa.
@@ -292,14 +333,15 @@ class CloudService implements CloudApi {
         state.sesi.removeWhere((_, s) => s.sudahKedaluwarsa(sekarang));
         final sesi = SesiPerangkat(
           token: buatTokenSesi(),
-          peran: peran,
+          peran: peranAsli,
           pemilikId: idPemilik,
           perangkatId: devId,
           dibuat: sekarang,
-          kunciEstafet: turunkanKunciEstafet(tersimpan, peran, idPemilik),
+          kunciEstafet: turunkanKunciEstafet(tersimpan, peranAsli, idPemilik),
         );
         state.sesi[sesi.token] = sesi;
-        _log(idPemilik, 'MASUK PERANGKAT', 'Sesi ${peran.name} aktif', devId);
+        _log(idPemilik, 'MASUK PERANGKAT', 'Sesi ${peranAsli.name} aktif',
+            devId);
         _changed();
         return sesi;
       });
@@ -384,7 +426,11 @@ class CloudService implements CloudApi {
   }) =>
       writeLock.jalankan(() async {
         validasiFormatPin(pinBaru);
-        final idPemilik = peran == Peran.kantor ? 'KANTOR' : pemilikId.trim();
+        final idPemilik = (peran == Peran.manajer &&
+                (pemilikId.trim().isEmpty ||
+                    pemilikId.trim().toUpperCase() == 'KANTOR'))
+            ? idAkunManajer
+            : pemilikId.trim().toUpperCase();
         if (peran == Peran.agen && !state.agen.any((a) => a.id == idPemilik)) {
           throw ApiException('Agen $idPemilik tidak terdaftar',
               statusCode: 404);
@@ -1630,7 +1676,7 @@ class CloudService implements CloudApi {
         }
 
         // Pertahankan sesi admin yang sedang menjalankan restore + hash PIN Kantor jika backup kosong.
-        final kunciKantor = kunciPinPeran(Peran.kantor, 'KANTOR');
+        final kunciKantor = kunciPinPeran(Peran.manajer, idAkunManajer);
         final pinKantorLama = state.pinHash[kunciKantor];
         final sesiAdminSaatIni = pertahankanTokenSesi == null
             ? null

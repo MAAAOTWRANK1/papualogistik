@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:papua_core/papua_core.dart';
 
 import '../umum/menu_pengaturan.dart';
 import '../umum/widgets.dart';
@@ -12,7 +14,18 @@ import 'laporan_pdf.dart';
 import 'mov_tab.dart';
 import 'tarif_tab.dart';
 
-/// Dashboard kantor koperasi (logistik, keuangan, mutu, pengurus, master data & PIN).
+class _TabKantor {
+  final IconData ikon;
+  final String label;
+  final Widget Function() builder;
+  const _TabKantor(this.ikon, this.label, this.builder);
+}
+
+/// Dashboard kantor koperasi dengan pemisahan wewenang (RBAC / Separation of Duties):
+/// * `keuangan` : Pembayaran & Kinerja (read-only) + Ekspor CSV Keuangan
+/// * `logistik` : Kiriman & Kinerja (read-only) + Impor Estafet `.plg`
+/// * `mutu`     : Kinerja (Stock Opname / Mutu), Audit Trail, & Kiriman
+/// * `manajer`  : Akses penuh (Kinerja, Bayar, Kirim, Audit, Tarif/Master/PIN, PDF, Backup)
 class KantorHome extends StatefulWidget {
   const KantorHome({super.key});
   @override
@@ -22,14 +35,6 @@ class KantorHome extends StatefulWidget {
 class _KantorHomeState extends State<KantorHome> {
   int _i = 0;
   bool _bukaMaster = false;
-
-  static const _tab = [
-    (Icons.insights, 'MOV'),
-    (Icons.payments, 'Bayar'),
-    (Icons.local_shipping, 'Kirim'),
-    (Icons.fact_check, 'Audit'),
-    (Icons.tune_rounded, 'Master'),
-  ];
 
   Future<void> _imporEstafetKantor() async {
     final s = AppScope.of(context);
@@ -53,40 +58,105 @@ class _KantorHomeState extends State<KantorHome> {
     }
   }
 
+  Future<void> _eksporCsvKeuangan() async {
+    final s = AppScope.of(context);
+    try {
+      final csv = await s.cloudApi.eksporCsv(JenisLaporan.pembayaran);
+      await Clipboard.setData(ClipboardData(text: csv));
+      if (mounted) {
+        tampilkanPesan(
+          context,
+          'CSV Pembayaran (${csv.length} karakter) disalin ke papan klip.',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        tampilkanPesan(context, 'Gagal ekspor CSV: $e', galat: true);
+      }
+    }
+  }
+
+  List<_TabKantor> _daftarTab(Peran peran) => switch (peran) {
+        Peran.keuangan => [
+            _TabKantor(Icons.payments, 'Bayar', () => const BayarTab()),
+            _TabKantor(Icons.insights, 'Kinerja',
+                () => const MovTab(bolehEditMutu: false)),
+          ],
+        Peran.logistik => [
+            _TabKantor(Icons.local_shipping, 'Kirim', () => const KirimTab()),
+            _TabKantor(Icons.insights, 'Kinerja',
+                () => const MovTab(bolehEditMutu: false)),
+          ],
+        Peran.mutu => [
+            _TabKantor(Icons.insights, 'Kinerja',
+                () => const MovTab(bolehEditMutu: true)),
+            _TabKantor(Icons.fact_check, 'Audit', () => const AuditTab()),
+            _TabKantor(Icons.local_shipping, 'Kirim', () => const KirimTab()),
+          ],
+        _ => [
+            _TabKantor(Icons.insights, 'Kinerja',
+                () => const MovTab(bolehEditMutu: true)),
+            _TabKantor(Icons.payments, 'Bayar', () => const BayarTab()),
+            _TabKantor(Icons.local_shipping, 'Kirim', () => const KirimTab()),
+            _TabKantor(Icons.fact_check, 'Audit', () => const AuditTab()),
+            _TabKantor(Icons.tune_rounded, 'Master',
+                () => TarifTab(awalMaster: _bukaMaster)),
+          ],
+      };
+
   @override
   Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final peran = s.peran ?? Peran.manajer;
+    final tabs = _daftarTab(peran);
+    final idx = _i.clamp(0, tabs.length - 1);
     final lebar = MediaQuery.sizeOf(context).width >= 840;
-    final isi = switch (_i) {
-      0 => const MovTab(),
-      1 => const BayarTab(),
-      2 => const KirimTab(),
-      3 => const AuditTab(),
-      _ => TarifTab(awalMaster: _bukaMaster),
-    };
+    final isi = tabs[idx].builder();
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Kantor Koperasi'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(peran.label,
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            if (s.pemilikId != null)
+              Text(
+                s.pemilikId!,
+                style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+              ),
+          ],
+        ),
         actions: [
-          IconButton(
-            tooltip: 'Cetak / Bagikan Laporan Rekap PDF',
-            icon: const Icon(Icons.picture_as_pdf_rounded),
-            onPressed: () => cetakAtauBagikanLaporanPdf(context),
-          ),
-          IconButton(
-            tooltip: 'Impor Paket Estafet (.plg)',
-            icon: const Icon(Icons.file_open_rounded),
-            onPressed: _imporEstafetKantor,
-          ),
-          IconButton(
-            tooltip: 'Master Data & PIN Perangkat',
-            icon: const Icon(Icons.storage_rounded),
-            onPressed: () => setState(() {
-              _i = 4;
-              _bukaMaster = true;
-            }),
-          ),
+          if (peran == Peran.manajer)
+            IconButton(
+              tooltip: 'Cetak / Bagikan Laporan Rekap PDF',
+              icon: const Icon(Icons.picture_as_pdf_rounded),
+              onPressed: () => cetakAtauBagikanLaporanPdf(context),
+            ),
+          if (peran == Peran.keuangan)
+            IconButton(
+              tooltip: 'Salin Ekspor CSV Keuangan',
+              icon: const Icon(Icons.download_rounded),
+              onPressed: _eksporCsvKeuangan,
+            ),
+          if (peran == Peran.manajer || peran == Peran.logistik)
+            IconButton(
+              tooltip: 'Impor Paket Estafet (.plg)',
+              icon: const Icon(Icons.file_open_rounded),
+              onPressed: _imporEstafetKantor,
+            ),
+          if (peran == Peran.manajer)
+            IconButton(
+              tooltip: 'Master Data & PIN Perangkat',
+              icon: const Icon(Icons.storage_rounded),
+              onPressed: () => setState(() {
+                _i = tabs.length - 1;
+                _bukaMaster = true;
+              }),
+            ),
           const Center(child: ServerStatusBadge(terang: true)),
-          const SizedBox(width: 4),
           const TombolPengaturan(terang: true),
         ],
       ),
@@ -95,16 +165,16 @@ class _KantorHomeState extends State<KantorHome> {
           child: lebar
               ? Row(children: [
                   NavigationRail(
-                    selectedIndex: _i,
+                    selectedIndex: idx,
                     labelType: NavigationRailLabelType.all,
                     onDestinationSelected: (i) => setState(() {
                       _i = i;
-                      if (i != 4) _bukaMaster = false;
+                      if (i != tabs.length - 1) _bukaMaster = false;
                     }),
                     destinations: [
-                      for (final (ikon, label) in _tab)
+                      for (final t in tabs)
                         NavigationRailDestination(
-                            icon: Icon(ikon), label: Text(label)),
+                            icon: Icon(t.ikon), label: Text(t.label)),
                     ],
                   ),
                   const VerticalDivider(width: 1),
@@ -116,14 +186,14 @@ class _KantorHomeState extends State<KantorHome> {
       bottomNavigationBar: lebar
           ? null
           : NavigationBar(
-              selectedIndex: _i,
+              selectedIndex: idx,
               onDestinationSelected: (i) => setState(() {
                 _i = i;
-                if (i != 4) _bukaMaster = false;
+                if (i != tabs.length - 1) _bukaMaster = false;
               }),
               destinations: [
-                for (final (ikon, label) in _tab)
-                  NavigationDestination(icon: Icon(ikon), label: label),
+                for (final t in tabs)
+                  NavigationDestination(icon: Icon(t.ikon), label: t.label),
               ],
             ),
     );
@@ -149,7 +219,8 @@ class _PemuatState<T> extends State<Pemuat<T>> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final s = AppScope.of(context);
-    final k = '${s.mode.name}|${s.url}|${s.offsetHari}|${s.tokenSesi ?? ''}';
+    final k =
+        '${s.mode.name}|${s.url}|${s.offsetHari}|${s.tokenSesi ?? ''}|${s.peran?.name ?? ''}';
     if (_f == null || _kunciSegar != k) {
       _kunciSegar = k;
       _f = widget.muat();

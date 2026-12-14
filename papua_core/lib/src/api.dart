@@ -4,8 +4,38 @@ import 'estafet.dart';
 import 'models.dart';
 import 'tarif.dart';
 
-/// Peran pengguna (akses berbasis peran).
-enum Peran { agen, toko, kantor }
+/// Peran pengguna (akses berbasis peran / Separation of Duties).
+enum Peran { agen, toko, keuangan, logistik, mutu, manajer }
+
+extension PeranX on Peran {
+  /// Benar untuk 4 peran operasional kantor (keuangan, logistik, mutu, manajer).
+  bool get adalahKantor =>
+      this == Peran.keuangan ||
+      this == Peran.logistik ||
+      this == Peran.mutu ||
+      this == Peran.manajer;
+
+  /// Label tampilan ramah pengguna dalam bahasa Indonesia.
+  String get label => switch (this) {
+        Peran.agen => 'Agen Distribusi',
+        Peran.toko => 'Toko Kampung',
+        Peran.keuangan => 'Keuangan',
+        Peran.logistik => 'Logistik',
+        Peran.mutu => 'Petugas Mutu',
+        Peran.manajer => 'Manajer Koperasi',
+      };
+}
+
+/// Parser peran yang juga mendukung migrasi otomatis string lama `'kantor'` -> `Peran.manajer`.
+Peran parsePeran(Object? raw) {
+  if (raw is! String) throw const FormatException('Field "peran" harus string');
+  final bersih = raw.trim().toLowerCase();
+  if (bersih == 'kantor') return Peran.manajer;
+  for (final p in Peran.values) {
+    if (p.name == bersih) return p;
+  }
+  throw FormatException('Peran "$raw" tidak dikenal');
+}
 
 /// Data master yang turun dari cloud ke hub lalu ke perangkat setiap sinkron.
 class MasterData {
@@ -72,13 +102,7 @@ Map<String, String> _strMap(Object? v, String field) {
   return v.map((k, val) => MapEntry('$k', '$val'));
 }
 
-Peran _parsePeran(Object? raw) {
-  if (raw is! String) throw const FormatException('Field "peran" harus string');
-  for (final p in Peran.values) {
-    if (p.name == raw) return p;
-  }
-  throw FormatException('Peran "$raw" tidak dikenal');
-}
+Peran _parsePeran(Object? raw) => parsePeran(raw);
 
 class SyncRequest {
   final String perangkatId;
@@ -408,7 +432,7 @@ abstract class CloudApi {
     required String pin,
   });
   Future<SesiPerangkat> masuk({
-    required Peran peran,
+    Peran? peran,
     required String pemilikId,
     required String perangkatId,
     required String pin,

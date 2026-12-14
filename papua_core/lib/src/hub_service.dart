@@ -67,7 +67,7 @@ class HubService {
 
   /// Meneruskan login PIN ke cloud dan menyimpan sesi di cache hub untuk sinkron offline.
   Future<SesiPerangkat> masuk({
-    required Peran peran,
+    Peran? peran,
     required String pemilikId,
     required String perangkatId,
     required String pin,

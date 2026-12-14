@@ -175,13 +175,16 @@ class AppState extends ChangeNotifier {
   }
 
   /// Status PIN perangkat yang tersedia di SetupScreen & MasterTab.
+  bool get serverTerhubung => masterServer != null && galatServer == null;
+
   StatusAuth? get statusAuthTersedia {
     if (mode == ModeKoneksi.server) return statusAuthServer;
     if (_cloud != null) {
       final st = _cloud!.state;
       return StatusAuth(
         kantorTerdaftar:
-            st.pinHash.containsKey(kunciPinPeran(Peran.kantor, 'KANTOR')),
+            st.pinHash.containsKey(kunciPinPeran(Peran.manajer, idAkunManajer)) ||
+                st.pinHash.containsKey('kantor:KANTOR'),
         pinAktif: {for (final k in st.pinHash.keys) k: true},
       );
     }
@@ -243,7 +246,9 @@ class AppState extends ChangeNotifier {
         final savedPeran = s['peran'] as String?;
         peran = savedPeran == null
             ? null
-            : Peran.values.where((p) => p.name == savedPeran).firstOrNull;
+            : (savedPeran == 'kantor'
+                ? Peran.manajer
+                : Peran.values.where((p) => p.name == savedPeran).firstOrNull);
         pemilikId = s['pemilikId'] as String?;
         tokenSesi = s['tokenSesi'] as String?;
         _pinHashLokal = s['pinHashLokal'] as String?;
@@ -311,16 +316,16 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       state = buatDataContoh(now);
     }
-    // Pastikan data demo lama (dari versi sebelum Fase 2) tetap punya PIN demo.
-    if (state.pinHash.isEmpty) {
-      final h = hashPin(pinDemoDefault);
-      state.pinHash[kunciPinPeran(Peran.kantor, 'KANTOR')] = h;
-      for (final a in state.agen) {
-        state.pinHash[kunciPinPeran(Peran.agen, a.id)] = h;
-      }
-      for (final t in state.toko) {
-        state.pinHash[kunciPinPeran(Peran.toko, t.id)] = h;
-      }
+    // Pastikan data demo lama tetap punya PIN demo untuk seluruh peran (termasuk 4 peran kantor).
+    final hDemo = hashPin(pinDemoDefault);
+    for (final (p, id, _) in daftarAkunKantorDefault) {
+      state.pinHash.putIfAbsent(kunciPinPeran(p, id), () => hDemo);
+    }
+    for (final a in state.agen) {
+      state.pinHash.putIfAbsent(kunciPinPeran(Peran.agen, a.id), () => hDemo);
+    }
+    for (final t in state.toko) {
+      state.pinHash.putIfAbsent(kunciPinPeran(Peran.toko, t.id), () => hDemo);
     }
     _cloud =
         CloudService(state, clock: () => now, onChanged: _jadwalSimpanCloud);
@@ -417,15 +422,31 @@ class AppState extends ChangeNotifier {
   /// Klaim pertama kali untuk membuat PIN Admin Kantor di server produksi baru.
   Future<void> klaimKantorDenganPin(String pin) async {
     if (sedangSinkron) return;
-    final devId = 'HP-KANTOR';
+    final devId = 'HP-$idAkunManajer';
     final sesi = await cloudApi.klaimKantor(perangkatId: devId, pin: pin);
     await _aktifkanSesi(sesi, pin);
   }
 
-  /// Masuk sebagai Agen, Toko, atau Kantor menggunakan PIN yang diverifikasi server.
+  /// Masuk dengan ID Pengguna + PIN (server otomatis mengenali peran).
+  Future<void> masukDenganIdPin(String idPengguna, String pin) async {
+    if (sedangSinkron) return;
+    final idBersih = idPengguna.trim().toUpperCase();
+    final devId = 'HP-$idBersih';
+    final sesi = await cloudApi.masuk(
+      pemilikId: idBersih,
+      perangkatId: devId,
+      pin: pin,
+    );
+    await _aktifkanSesi(sesi, pin);
+  }
+
+  /// Masuk dengan peran eksplisit + ID + PIN (kompatibel untuk pengujian & migrasi).
   Future<void> masukDenganPin(Peran p, String id, String pin) async {
     if (sedangSinkron) return;
-    final idBersih = p == Peran.kantor ? 'KANTOR' : id.trim();
+    final idBersih = (p == Peran.manajer &&
+            (id.trim().isEmpty || id.trim().toUpperCase() == 'KANTOR'))
+        ? idAkunManajer
+        : id.trim().toUpperCase();
     final devId = 'HP-$idBersih';
     final sesi = await cloudApi.masuk(
       peran: p,
@@ -449,7 +470,7 @@ class AppState extends ChangeNotifier {
     }
     await _simpanPengaturan();
     await _muatPerangkat();
-    if (mode == ModeKoneksi.demo && sesi.peran != Peran.kantor && master == null) {
+    if (mode == ModeKoneksi.demo && !sesi.peran.adalahKantor && master == null) {
       final res = await _cloud!.sinkron(SyncRequest(
         perangkatId: perangkatId,
         peran: sesi.peran,
@@ -466,7 +487,7 @@ class AppState extends ChangeNotifier {
     } else if (master == null &&
         mode == ModeKoneksi.server &&
         masterServer != null &&
-        sesi.peran != Peran.kantor) {
+        !sesi.peran.adalahKantor) {
       master = masterServer;
       await _simpanPerangkat();
     }
@@ -823,7 +844,7 @@ class AppState extends ChangeNotifier {
 
   /// Membungkus antrean outbox perangkat menjadi paket estafet `.plg` ber-checksum SHA-256.
   PaketEstafet buatPaketEstafet() {
-    if (!siap || peran == Peran.kantor) {
+    if (!siap || (peran?.adalahKantor ?? true)) {
       throw const SinkronGagal(
         'Paket estafet hanya dapat dibuat dari perangkat Agen atau Toko.',
       );

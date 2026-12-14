@@ -23,14 +23,28 @@ const versiServerDefault = '0.4.0';
 const versiAplikasiDefault = '0.4.0';
 const minVersiAplikasiDefault = '0.2.0';
 
+/// ID akun standar untuk 4 peran operasional kantor (Separation of Duties).
+const idAkunKeuangan = 'KEU01';
+const idAkunLogistik = 'LOG01';
+const idAkunMutu = 'MUTU01';
+const idAkunManajer = 'MGR01';
+
+/// Daftar akun operasional kantor default beserta label deskripsinya.
+const daftarAkunKantorDefault = <(Peran, String, String)>[
+  (Peran.keuangan, idAkunKeuangan, 'Staf / Kepala Keuangan'),
+  (Peran.logistik, idAkunLogistik, 'Petugas Logistik'),
+  (Peran.mutu, idAkunMutu, 'Petugas Mutu & Audit'),
+  (Peran.manajer, idAkunManajer, 'Manajer / Ketua Koperasi'),
+];
+
 /// Masa berlaku sesi perangkat (TTL).
 /// Perangkat lapangan (Agen/Toko) diberi 30 hari agar tahan offline panjang;
-/// Admin Kantor diberi 7 hari demi keamanan operasional.
+/// Peran Kantor diberi 7 hari demi keamanan operasional.
 const ttlSesiLapangan = Duration(days: 30);
 const ttlSesiKantor = Duration(days: 7);
 
 Duration ttlSesiUntukPeran(Peran peran) =>
-    peran == Peran.kantor ? ttlSesiKantor : ttlSesiLapangan;
+    peran.adalahKantor ? ttlSesiKantor : ttlSesiLapangan;
 
 /// Membandingkan dua string versi SemVer (`major.minor.patch`, mengabaikan `+build`/`-pre`).
 /// Mengembalikan `< 0` jika [a] < [b], `0` jika sama, `> 0` jika [a] > [b].
@@ -66,8 +80,13 @@ void validasiFormatPin(String pin) {
 }
 
 /// Kunci unik penyimpanan hash PIN berdasarkan peran dan pemilik.
-String kunciPinPeran(Peran peran, String pemilikId) =>
-    '${peran.name}:${peran == Peran.kantor ? 'KANTOR' : pemilikId.trim()}';
+String kunciPinPeran(Peran peran, String pemilikId) {
+  final id = pemilikId.trim().toUpperCase();
+  if (peran == Peran.manajer && (id.isEmpty || id == 'KANTOR')) {
+    return '${peran.name}:$idAkunManajer';
+  }
+  return '${peran.name}:$id';
+}
 
 /// Perbandingan byte konstan untuk mencegah timing side-channel.
 bool samaKonstanBytes(List<int> a, List<int> b) {
@@ -176,7 +195,9 @@ class StatusAuth {
   });
 
   bool punyaPin(Peran peran, String pemilikId) =>
-      peran == Peran.kantor
+      (peran == Peran.manajer &&
+              (pemilikId.trim().toUpperCase() == 'KANTOR' ||
+                  pemilikId.trim().toUpperCase() == idAkunManajer))
           ? kantorTerdaftar
           : (pinAktif[kunciPinPeran(peran, pemilikId)] ?? false);
 
@@ -270,10 +291,7 @@ class SesiPerangkat {
         dibuatStr is! String) {
       throw const FormatException('Data SesiPerangkat tidak lengkap');
     }
-    final peran = Peran.values.firstWhere(
-      (p) => p.name == peranStr,
-      orElse: () => throw FormatException('Peran "$peranStr" tidak dikenal'),
-    );
+    final peran = parsePeran(peranStr);
     final dibuat = DateTime.parse(dibuatStr);
     final kedaluwarsaRaw = j['kedaluwarsa'];
     // Migrasi otomatis data sesi Fase 1-3 yang belum memiliki field `kedaluwarsa`.

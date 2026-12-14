@@ -182,7 +182,7 @@ void main() {
     // Klaim Kantor pertama kali
     final sesiKantor =
         await c.klaimKantor(perangkatId: 'HP-KANTOR-1', pin: '246810');
-    expect(sesiKantor.peran, Peran.kantor);
+    expect(sesiKantor.peran, Peran.manajer);
     expect((await c.statusAuth()).kantorTerdaftar, isTrue);
 
     // Klaim kedua ditolak (409)
@@ -327,7 +327,7 @@ void main() {
   test('backup & restore ber-checksum SHA-256 menolak data rusak & tanpa token sesi',
       () async {
     final sesiKantor = await cloud.masuk(
-      peran: Peran.kantor,
+      peran: Peran.manajer,
       pemilikId: 'KANTOR',
       perangkatId: 'HP-KANTOR',
       pin: pinDemoDefault,
@@ -403,7 +403,7 @@ void main() {
       pin: pinDemoDefault,
     );
     final sKantor = await c.masuk(
-      peran: Peran.kantor,
+      peran: Peran.manajer,
       pemilikId: 'KANTOR',
       perangkatId: 'HP-KANTOR',
       pin: pinDemoDefault,

@@ -190,6 +190,10 @@ class StrukScreen extends StatelessWidget {
         const SizedBox(height: 12),
         // StrukView menonjolkan Nomor Resi, Distrik/Kampung, Berat (kg) & NokenDivider
         StrukView(t: t, m: m, namaPenerima: nama),
+        if (t.jenis == JenisTransaksi.setor) ...[
+          const SizedBox(height: 14),
+          _KartuSmsWarga(t: t, m: m, warga: wargaObj, namaWarga: nama),
+        ],
         const SizedBox(height: 20),
         FilledButton.icon(
           onPressed: () => _bukaPanelCetak(context, m, nama),
@@ -404,6 +408,101 @@ class _PanelCetakThermalState extends State<_PanelCetakThermal> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Kartu simulasi notifikasi SMS transparansi untuk warga (khusus transaksi setor).
+class _KartuSmsWarga extends StatelessWidget {
+  final Transaksi t;
+  final MasterData m;
+  final Warga? warga;
+  final String? namaWarga;
+
+  const _KartuSmsWarga({
+    required this.t,
+    required this.m,
+    required this.warga,
+    required this.namaWarga,
+  });
+
+  String _buatTeksSms() {
+    final nama = namaWarga ?? warga?.nama ?? t.wargaId ?? 'Warga';
+    final kampung = m.kampungById[t.kampungId];
+    final zona = kampung?.zona ?? 1;
+    var beratKg = 0.0;
+    var nilaiKotor = 0;
+    for (final item in t.items) {
+      final b = m.barangById[item.barangId];
+      beratKg += item.qty * (b?.kgPerSatuan ?? 1.0);
+      nilaiKotor += item.nilai;
+    }
+    return '[PapuaLogistik] Yth. $nama, setor hasil bumi Anda tercatat.\n'
+        'Resi: ${t.id}\n'
+        'Berat: ${angka(beratKg, desimal: 1)} kg · Nilai: ${rupiah(nilaiKotor)}\n'
+        'Ongkos Zona $zona (Tarif v${t.tarifVersi}): -${rupiah(t.tarif)}\n'
+        'Total Diterima: ${rupiah(t.total)}. Terima kasih.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final teksSms = _buatTeksSms();
+    final tujuanHp = (warga?.hp != null && warga!.hp!.trim().isNotEmpty)
+        ? warga!.hp!.trim()
+        : 'Nomor HP belum diisi';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.sms_outlined, color: Warna.utama, size: 20),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Pratinjau SMS Transparansi Warga',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                  ),
+                ),
+                Text(
+                  tujuanHp,
+                  style: const TextStyle(fontSize: 11.5, color: Warna.redup),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Warna.latar,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Warna.garis),
+              ),
+              child: SelectableText(
+                teksSms,
+                style: const TextStyle(fontSize: 12, height: 1.4),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: teksSms));
+                  if (context.mounted) {
+                    tampilkanPesan(context, 'Teks SMS warga disalin ke papan klip');
+                  }
+                },
+                icon: const Icon(Icons.copy_all_rounded, size: 17),
+                label: const Text('Salin Teks SMS'),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -224,6 +224,11 @@ enum StatusServerLokal { terhubung, offlineAntre, gagalSinkron }
 /// * **Hijau Lembah (`#166534`)** : Terhubung ke Server Laptop & semua data aman tersinkron.
 /// * **Oranye/Amber (`#D97706`)** : Mode Offline / ada catatan tersimpan di HP menunggu sinkron.
 /// * **Merah (`#DC2626`)**        : Gagal Sinkron / catatan ditolak / lewat batas 7 hari.
+/// Lampu indikator koneksi bulat ringkas ala BCA Mobile untuk AppBar & header.
+///
+/// * **Hijau (`#22C55E`)**  : Terhubung ke Server & semua data tersinkron.
+/// * **Kuning (`#F59E0B`)** : Mode Offline atau masih ada antrean sinkronisasi di HP.
+/// * **Merah (`#EF4444`)**  : Terputus / Gagal Sinkron / melewati batas offline 7 hari.
 class ServerStatusBadge extends StatelessWidget {
   /// Set `terang: true` jika diletakkan di atas header Merah Tanah / Kayu Honai.
   final bool terang;
@@ -247,95 +252,172 @@ class ServerStatusBadge extends StatelessWidget {
         (demo && !s.sinyal) || s.outbox.isNotEmpty || s.menungguCloudLokal > 0;
 
     final StatusServerLokal status;
-    final String label;
-    final IconData ikon;
+    final String ringkasan;
+    final String detail;
 
     if (s.sedangSinkron) {
       status = StatusServerLokal.offlineAntre;
-      label = 'Menyinkronkan...';
-      ikon = Icons.sync_rounded;
+      ringkasan = 'Menyinkronkan data...';
+      detail = 'Sedang mengirim ${s.outbox.length} catatan ke server.';
     } else if (gagal) {
       status = StatusServerLokal.gagalSinkron;
-      label = hari >= batasOfflineHari
-          ? 'Gagal · $hari hr belum sinkron'
-          : 'Gagal Sinkron';
-      ikon = Icons.error_outline_rounded;
+      ringkasan = hari >= batasOfflineHari
+          ? 'Batas Offline Terlewati ($hari hari)'
+          : 'Koneksi Terputus / Gagal Sinkron';
+      detail = s.galatSinkronTerakhir ??
+          s.galatServer ??
+          'Periksa jaringan Wi-Fi/Hotspot atau coba sinkron ulang.';
     } else if (offlineAtauAntre) {
       status = StatusServerLokal.offlineAntre;
       if (demo && !s.sinyal) {
-        label = s.outbox.isEmpty
-            ? 'Offline · Tersimpan di HP'
-            : 'Offline · ${s.outbox.length} di HP';
-        ikon = Icons.signal_cellular_off_rounded;
+        ringkasan = 'Mode Offline (Simulasi)';
+        detail = s.outbox.isEmpty
+            ? 'Sinyal sedang dimatikan. Transaksi tetap tersimpan aman di HP.'
+            : 'Offline · ${s.outbox.length} transaksi tersimpan di HP menunggu sinyal.';
       } else {
-        label = 'Tersimpan di HP (${s.outbox.length})';
-        ikon = Icons.cloud_upload_outlined;
+        ringkasan = 'Menunggu Sinkronisasi';
+        detail = '${s.outbox.length} transaksi tersimpan di HP, siap dikirim ke server.';
       }
     } else {
       status = StatusServerLokal.terhubung;
-      label = demo ? 'Terhubung (Demo)' : 'Server Laptop Terhubung';
-      ikon = Icons.wifi_rounded;
+      ringkasan = demo
+          ? 'Terhubung (Mode Demo)'
+          : 'Server Terhubung (${Uri.tryParse(s.url)?.authority ?? s.url})';
+      detail = s.terakhirSinkron == null
+          ? 'Semua data siap digunakan.'
+          : 'Sinkron terakhir: ${tanggalJam(s.terakhirSinkron!)}';
     }
 
-    final Color warnaStatus = switch (status) {
-      StatusServerLokal.terhubung => Warna.hijau,
-      StatusServerLokal.offlineAntre => Warna.emas,
-      StatusServerLokal.gagalSinkron => Warna.aksen,
+    final Color warnaLampu = switch (status) {
+      StatusServerLokal.terhubung => const Color(0xFF22C55E),
+      StatusServerLokal.offlineAntre => const Color(0xFFF59E0B),
+      StatusServerLokal.gagalSinkron => const Color(0xFFEF4444),
     };
 
-    final Color bg = terang ? warnaStatus : warnaStatus.withValues(alpha: 0.13);
-    final Color fg = terang ? Colors.white : warnaStatus;
-
-    return Material(
-      color: bg,
-      shape: StadiumBorder(
-        side: BorderSide(
-          color: terang
-              ? Colors.white.withValues(alpha: 0.28)
-              : warnaStatus.withValues(alpha: 0.35),
+    void bukaDetail() {
+      showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: warnaLampu,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: warnaLampu.withValues(alpha: 0.45),
+                            blurRadius: 6,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        ringkasan,
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(detail,
+                    style: const TextStyle(fontSize: 13.5, color: Warna.redup)),
+                if (demo && s.offsetHari > 0) ...[
+                  const SizedBox(height: 4),
+                  Text('Simulasi tanggal: +${s.offsetHari} hari',
+                      style: const TextStyle(
+                          fontSize: 12,
+                          color: Warna.emas,
+                          fontWeight: FontWeight.w700)),
+                ],
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    if (s.siap && !(s.peran?.adalahKantor ?? false))
+                      FilledButton.icon(
+                        onPressed: s.sedangSinkron
+                            ? null
+                            : () async {
+                                Navigator.pop(ctx);
+                                try {
+                                  await s.sinkron();
+                                  if (context.mounted) {
+                                    tampilkanPesan(
+                                        context, 'Sinkronisasi berhasil');
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    tampilkanPesan(context, '$e', galat: true);
+                                  }
+                                }
+                              },
+                        icon: const Icon(Icons.sync_rounded, size: 18),
+                        label: const Text('Sinkron Sekarang'),
+                      ),
+                    if (demo)
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          s.aturSinyal(!s.sinyal);
+                          Navigator.pop(ctx);
+                        },
+                        icon: Icon(
+                          s.sinyal
+                              ? Icons.signal_cellular_off_rounded
+                              : Icons.wifi_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                            s.sinyal ? 'Simulasikan Offline' : 'Nyalakan Sinyal'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
-      ),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: onTap ?? (demo ? () => s.aturSinyal(!s.sinyal) : null),
+      );
+    }
+
+    return Tooltip(
+      message: ringkasan,
+      child: InkResponse(
+        onTap: onTap ?? bukaDetail,
+        radius: 20,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: terang ? Colors.white : warnaStatus,
-                shape: BoxShape.circle,
+          padding: const EdgeInsets.all(8),
+          child: Container(
+            width: 14,
+            height: 14,
+            decoration: BoxDecoration(
+              color: warnaLampu,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: terang ? Colors.white : Colors.white,
+                width: 2,
               ),
-            ),
-            const SizedBox(width: 7),
-            Icon(ikon, size: 15, color: fg),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: fg,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 12.5,
+              boxShadow: [
+                BoxShadow(
+                  color: warnaLampu.withValues(alpha: 0.55),
+                  blurRadius: 5,
+                  spreadRadius: 0.5,
                 ),
-              ),
+              ],
             ),
-            if (demo && s.offsetHari > 0) ...[
-              const SizedBox(width: 6),
-              Text(
-                '+${s.offsetHari} hr',
-                style: TextStyle(
-                  color: fg.withValues(alpha: 0.9),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ]),
+          ),
         ),
       ),
     );

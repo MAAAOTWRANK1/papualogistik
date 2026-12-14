@@ -105,7 +105,7 @@ void main() {
       expect(s.printerHost, '192.168.43.100');
       expect(s.printerPort, 9100);
 
-      await s.masukDenganPin(Peran.kantor, 'KANTOR', pinDemoDefault);
+      await s.masukDenganPin(Peran.manajer, 'MGR01', pinDemoDefault);
       final csv = await s.cloudApi.eksporCsv(JenisLaporan.transaksi);
       expect(csv, contains('ID Transaksi'));
 
@@ -130,10 +130,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('PapuaLogistik Digital'), findsOneWidget);
 
-    await tester.tap(find.text('Yosep Wenda'));
-    await tester.pumpAndSettle();
-    expect(find.text('Verifikasi PIN Perangkat'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).last, pinDemoDefault);
+    // Layar Masuk realistis: isi ID Pengguna (AG01) + PIN lalu tekan Masuk
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'AG01');
+    await tester.enterText(fields.at(1), pinDemoDefault);
     await tester.tap(find.text('Masuk'));
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)));
@@ -157,6 +157,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Tersimpan Aman di HP'), findsOneWidget);
     expect(find.text('DIBAYAR KE WARGA'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Pratinjau SMS Transparansi Warga'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Pratinjau SMS Transparansi Warga'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Cetak Thermal 58mm (ESC/POS)'),
       200,
@@ -232,7 +238,7 @@ void main() {
     expect(res.diterima.length, greaterThanOrEqualTo(2));
 
     // 3. Pembuatan Laporan Rekap PDF valid (header %PDF-)
-    await s.masukDenganPin(Peran.kantor, 'KANTOR', pinDemoDefault);
+    await s.masukDenganPin(Peran.manajer, 'MGR01', pinDemoDefault);
     final pdfBytes = await buatLaporanRekapPdf(
       dashboard: await s.cloudApi.dashboard(),
       master: await s.cloudApi.master(),

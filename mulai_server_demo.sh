@@ -33,4 +33,4 @@ if ! command -v dart >/dev/null 2>&1; then
 fi
 
 cd "$SCRIPT_DIR/server"
-exec dart run bin/server.dart --mode cloud --port 8080
+exec dart run bin/server.dart --mode cloud --port 8080 --seed-demo "$@"
