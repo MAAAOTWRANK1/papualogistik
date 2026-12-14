@@ -222,29 +222,74 @@ Future<void> main(List<String> args) async {
   }
 }
 
-/// Mengembalikan daftar URL LAN IPv4 laptop, memprioritaskan subnet Hotspot/Wi-Fi.
+/// Mengembalikan daftar URL LAN IPv4 laptop, memprioritaskan adaptor fisik
+/// Wi-Fi/Hotspot & Ethernet serta menyingkirkan adaptor virtual (VMware, WSL,
+/// VirtualBox, Hyper-V, Docker, VPN) dari pilihan utama QR Pairing.
 Future<List<String>> _daftarAlamatLan(int port) async {
   try {
     final ifaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4, includeLoopback: false);
-    final utama = <String>[];
-    final lain = <String>[];
+    final kandidat = <({int skor, String url})>[];
     for (final iface in ifaces) {
+      final nama = iface.name.toLowerCase();
+      final isVirtual = _kataVirtual.any(nama.contains);
+      final isWifi = nama.contains('wi-fi') ||
+          nama.contains('wifi') ||
+          nama.contains('wlan') ||
+          nama.contains('wireless') ||
+          nama == 'en0';
+      final isEthernet = nama.contains('ethernet') ||
+          nama.startsWith('eth') ||
+          nama.startsWith('enp');
       for (final addr in iface.addresses) {
-        final url = 'http://${addr.address}:$port';
-        if (addr.address.startsWith('192.168.') ||
-            addr.address.startsWith('10.')) {
-          utama.add(url);
+        final ip = addr.address;
+        if (ip.startsWith('169.254.')) continue; // link-local tanpa DHCP
+        final isPrivate = ip.startsWith('192.168.') ||
+            ip.startsWith('10.') ||
+            ip.startsWith('172.');
+        var skor = 0;
+        if (isVirtual) {
+          skor = 100; // fallback paling akhir
+        } else if (isWifi && isPrivate) {
+          skor = 0; // prioritas tertinggi (Wi-Fi / Hotspot HP)
+        } else if (isEthernet && isPrivate) {
+          skor = 10; // prioritas kedua (LAN fisik)
+        } else if (isPrivate) {
+          skor = 20;
         } else {
-          lain.add(url);
+          skor = 50;
         }
+        kandidat.add((skor: skor, url: 'http://$ip:$port'));
       }
     }
-    return [...utama, ...lain];
+    kandidat.sort((a, b) => a.skor.compareTo(b.skor));
+    final fisik = kandidat.where((k) => k.skor < 100).map((k) => k.url).toList();
+    if (fisik.isNotEmpty) return fisik;
+    return kandidat.map((k) => k.url).toList();
   } catch (_) {
     return const [];
   }
 }
+
+const _kataVirtual = [
+  'vmware',
+  'vmnet',
+  'virtualbox',
+  'vbox',
+  'vethernet',
+  'wsl',
+  'hyper-v',
+  'docker',
+  'vpn',
+  'tun',
+  'tap',
+  'bluetooth',
+  'hamachi',
+  'radmin',
+  'tailscale',
+  'zerotier',
+  'loopback',
+];
 
 /// Mencetak daftar IP LAN, tautan `/pairing`, dan ASCII QR Code di terminal.
 void _cetakInfoPairing(String pairingUrl, List<String> daftarLan, int port) {
