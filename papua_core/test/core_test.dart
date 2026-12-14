@@ -678,4 +678,59 @@ void main() {
     ]));
     expect(rBatal.ditolak.containsKey(batal.id), isTrue);
   });
+
+  test('Fase 7 Privasi: Schnorr NIZKP (Zero-Knowledge Proof) & Encrypt-then-MAC Lokal',
+      () {
+    // 1. ZKP Schnorr (RFC 3526 1536-bit): buktikan identitas tanpa membuka PII
+    final rahasia = ZkpSchnorr.turunkanRahasiaIdentitas(
+      wargaId: 'W-AG01-0001',
+      nama: 'Matius Wanimbo',
+      hp: '081248011201',
+      saltRahasia: 'salt-perangkat-rahasia',
+    );
+    final komitmen = ZkpSchnorr.buatKomitmenPublik(rahasia);
+    final bukti = ZkpSchnorr.buatBukti(
+      rahasiaX: rahasia,
+      konteks: 'AUDIT-TX-2026-001',
+    );
+    expect(bukti.komitmenY, komitmen);
+    // Pastikan bukti publik tidak mengandung teks nama/HP warga
+    final jsonBukti = jsonEncode(bukti.toJson());
+    expect(jsonBukti, isNot(contains('Matius')));
+    expect(jsonBukti, isNot(contains('081248011201')));
+    // Verifikasi valid untuk konteks asli, gagal jika konteks/respon diubah
+    expect(
+      ZkpSchnorr.verifikasi(bukti, konteksDiharapkan: 'AUDIT-TX-2026-001'),
+      isTrue,
+    );
+    expect(
+      ZkpSchnorr.verifikasi(bukti, konteksDiharapkan: 'KONTEKS-LAIN'),
+      isFalse,
+    );
+    final palsu = BuktiZkp(
+      komitmenY: bukti.komitmenY,
+      komitmenR: bukti.komitmenR,
+      responS: '1234567890abcdef',
+      konteks: bukti.konteks,
+    );
+    expect(ZkpSchnorr.verifikasi(palsu), isFalse);
+
+    // 2. Enkripsi Lokal (Encrypt-then-MAC): IND-CPA (nonce acak) & deteksi tamper
+    final kunci1 = EnkripsiLokal.buatKunciPerangkatBaru();
+    final kunci2 = EnkripsiLokal.buatKunciPerangkatBaru();
+    final enk1 = EnkripsiLokal.dariKunci(kunci1);
+    final enk2 = EnkripsiLokal.dariKunci(kunci2);
+
+    const pii = '{"nama":"Matius Wanimbo","hp":"081248011201","token":"secret"}';
+    final ctA = enk1.enkripsiTeks(pii);
+    final ctB = enk1.enkripsiTeks(pii);
+    expect(ctA, isNot(ctB)); // Nonce 128-bit acak tiap enkripsi
+    expect(ctA, isNot(contains('Matius')));
+    expect(enk1.dekripsiTeks(ctA), pii);
+    // Kunci salah atau ciphertext dimodifikasi WAJIB gagal dekripsi
+    expect(() => enk2.dekripsiTeks(ctA), throwsFormatException);
+    final rusak = ctA.substring(0, ctA.length - 4) +
+        (ctA.endsWith('AAAA') ? 'BBBB' : 'AAAA');
+    expect(() => enk1.dekripsiTeks(rusak), throwsFormatException);
+  });
 }

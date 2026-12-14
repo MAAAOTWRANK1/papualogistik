@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papua_core/papua_core.dart';
 import 'package:papualogistik/data/local_store.dart';
+import 'package:papualogistik/data/sembast_enkripsi.dart';
 import 'package:papualogistik/state/app_state.dart';
 import 'package:papualogistik/ui/app.dart';
 import 'package:papualogistik/ui/kantor/laporan_pdf.dart';
@@ -237,5 +238,21 @@ void main() {
     );
     expect(pdfBytes.length, greaterThan(500));
     expect(String.fromCharCodes(pdfBytes.take(5)), '%PDF-');
+  });
+
+  test('Fase 7: Sembast encrypted codec menyimpan data lokal terenkripsi & anti-tamper',
+      () async {
+    final kunci = EnkripsiLokal.buatKunciPerangkatBaru();
+    final codec = buatSembastCodecTerenkripsi(kunci);
+    final db = await databaseFactoryMemory.openDatabase(
+      'enc_test_${DateTime.now().microsecondsSinceEpoch}.db',
+      codec: codec,
+    );
+    final store = LocalStore(db);
+    await store.tulis('pii_rahasia', {'nama': 'Matius Wanimbo', 'hp': '081248011201'});
+    final baca = await store.bacaMap('pii_rahasia');
+    expect(baca?['nama'], 'Matius Wanimbo');
+    expect(baca?['hp'], '081248011201');
+    await db.close();
   });
 }

@@ -12,5 +12,6 @@ export 'src/seed.dart';
 export 'src/format.dart';
 export 'src/ekspor.dart';
 export 'src/estafet.dart';
+export 'src/zkp_privasi.dart';
 export 'src/struk_escpos.dart';
 export 'src/http_api.dart';

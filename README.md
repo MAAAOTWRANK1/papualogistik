@@ -14,7 +14,7 @@
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Dart](https://img.shields.io/badge/Dart-3.8%2B-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![Android](https://img.shields.io/badge/Android-API%2023%2B%20(22.97%20MB)-3DDC84?logo=android&logoColor=white)](https://github.com/MAAAOTWRANK1/papualogistik/releases/tag/v1.0.0)
-[![Tests](https://img.shields.io/badge/QA%2FQC-41%2F41%20Tests%20Passing-2ea44f?logo=checkmarx&logoColor=white)](#-ringkasan-qaqc)
+[![Tests](https://img.shields.io/badge/QA%2FQC-43%2F43%20Tests%20Passing-2ea44f?logo=checkmarx&logoColor=white)](#-ringkasan-qaqc)
 
 *End-to-end production-ready mobile + backend monorepo (**Flutter · Dart Shelf · SQLite WAL · Offline-First**) — Final Project MPPL.*
 
@@ -45,7 +45,8 @@ Dirancang sebagai proyek *full-stack* monorepo siap produksi dengan fokus pada *
 - **Konkurensi & Ketahanan Data**: Migrasi *zero-downtime* dari JSON ke **SQLite WAL Mode** (`PRAGMA journal_mode=WAL`) + **FIFO `AsyncMutex`** untuk mencegah *race condition* saat puluhan perangkat menyinkronkan data bersamaan, dilengkapi **Auto-Backup SHA-256** (retensi 14 hari).
 - **Keamanan Berlapis**: Hashing PIN **PBKDF2-HMAC-SHA256** (10.000 iterasi, perbandingan *constant-time*), **Rate Limiter** IP+akun (HTTP `429`), **TTL Sesi** adaptif (30 hari lapangan / 7 hari kantor), **Auto-Lock PIN 15 menit** offline, serta redaksi kredensial otomatis di log server.
 - **Optimasi Perangkat *Low-End***: Pengurangan ukuran APK lebih dari **60%** (dari `68,0 MB` → **`22,97 MB`** `armeabi-v7a` / **`26,50 MB`** `arm64-v8a`) melalui **R8 Minification**, **Resource Shrinking**, dan **Split-per-ABI** dengan dukungan `minSdk = 23` (Android 6.0+).
-- **Offline Relay Protocol (`.plg`)**: Protokol paket berkas terverifikasi **SHA-256** sehingga catatan agen tetap bisa menembus *blank-spot* melalui estafet kurir (Bluetooth / Quick Share) tanpa risiko duplikasi data (*idempotency ID*).
+- **Privasi Kriptografis & Zero-Knowledge Proof (`UU 27/2022 PDP`)**: Implementasi **Schnorr Non-Interactive Zero-Knowledge Proof (RFC 3526 1536-bit)** untuk verifikasi identitas warga tanpa membuka PII (*prove* `1,08 ms`, *verify* `7,07 ms`) serta **Enkripsi Data-at-Rest Sembast** (*Encrypt-then-MAC* SHA-256-CTR + HMAC-SHA256, `0,100 ms/record`) agar file `.db` di HP tetap berupa *ciphertext*.
+- **Teruji *Load & Chaos* ([`docs/BENCHMARK_KEAMANAN.md`](docs/BENCHMARK_KEAMANAN.md))**: 20 perangkat sinkron serentak (**100/100 transaksi dalam `16 ms`**, 0 *race condition*), uji *chaos* 40% *retry* putus koneksi (0 *data loss*, 0 duplikat), dan 100% penolakan paket `.plg` palsu.
 
 ---
 
@@ -88,6 +89,7 @@ flowchart LR
 | [`mulai_server_demo.bat`](mulai_server_demo.bat) / [`.sh`](mulai_server_demo.sh) | Skrip sekali klik untuk menyalakan server lokal port `8080`, menampilkan IP Hotspot laptop, dan mencetak **ASCII QR Pairing**. |
 | [`UAT_CHECKLIST.md`](UAT_CHECKLIST.md) | Daftar skenario uji lapangan (**UAT**) & naskah **Live Demo 5 Menit** untuk presentasi MPPL. |
 | [`DEPLOY_PRODUKSI.md`](DEPLOY_PRODUKSI.md) | Panduan rilis produksi: keystore Android, reverse proxy HTTPS (Caddy/Nginx), `systemd`, dan SOP Backup/Restore. |
+| [`docs/BENCHMARK_KEAMANAN.md`](docs/BENCHMARK_KEAMANAN.md) | Laporan riset privasi (Schnorr NIZKP & Encrypt-then-MAC) serta hasil *Load, Concurrency, & Chaos Benchmark* (`server/bin/benchmark.dart`). |
 
 ---
 
@@ -112,10 +114,10 @@ Seluruh suite pengujian otomatis dan analisis statis terverifikasi **100% hijau*
 
 | Paket | Analisis Statis | Automated Test | Cakupan Pengujian |
 | :--- | :---: | :---: | :--- |
-| **`papua_core`** | `dart analyze`: **0 issues** | **23 / 23 Lulus** | Formula tarif zona, anti-duplikat, RBAC, PBKDF2 PIN, TTL sesi & migrasi, `AsyncMutex`, SemVer, sanitasi foto/GPS, estafet `.plg` HMAC-SHA256 & strip PII, anti tariff-downgrade/backdating/batal pasca konfirmasi, Hub *store-and-forward*, batch bayar, MOV, ekspor CSV aman, ESC/POS 58mm |
+| **`papua_core`** | `dart analyze`: **0 issues** | **24 / 24 Lulus** | Formula tarif zona, anti-duplikat, RBAC, PBKDF2 PIN, TTL sesi & migrasi, `AsyncMutex`, SemVer, sanitasi foto/GPS, estafet `.plg` HMAC-SHA256 & strip PII, Schnorr NIZKP 1536-bit, Encrypt-then-MAC lokal, anti tariff-downgrade/backdating/batal pasca konfirmasi, Hub *store-and-forward*, batch bayar, MOV, ekspor CSV aman, ESC/POS 58mm |
 | **`server`** | `dart analyze`: **0 issues** | **10 / 10 Lulus** | Alur HTTP HP → Hub → Cloud, proteksi 401/403 (termasuk Hub `/teruskan`), security headers & CSP, Rate Limiter 429 + global lockout & eviction, anti `X-Forwarded-For` spoofing, bootstrap `kodeKlaim`, versi protokol 426, migrasi otomatis SQLite WAL, QR Pairing `/pairing`, `MediaFileStore`, `POST /estafet`, Auto-Backup 14 hari & restore SHA-256, structured logging |
-| **`app`** | `flutter analyze`: **0 error, 0 warning** | **8 / 8 Lulus** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur widget Agen hingga Struk & Thermal 58mm, persistent Auto-Lock PIN (cold-start & 15 menit), QR Pairing parser, Estafet `.plg` HMAC, & Laporan Rekap PDF |
-| **Total** | **0 error, 0 warning** | **41 / 41 Lulus (100%)** | **Siap Operasional & Presentasi MPPL** |
+| **`app`** | `flutter analyze`: **0 error, 0 warning** | **9 / 9 Lulus** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur widget Agen hingga Struk & Thermal 58mm, persistent Auto-Lock PIN (cold-start & 15 menit), encrypted Sembast codec, QR Pairing parser, Estafet `.plg` HMAC, & Laporan Rekap PDF |
+| **Total** | **0 error, 0 warning** | **43 / 43 Lulus (100%)** | **Siap Operasional & Portofolio Engineering** |
 
 ```bash
 cd papua_core && dart pub get && dart analyze && dart test
