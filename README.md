@@ -1,123 +1,163 @@
 <div align="center">
 
-<img src="docs/banner.jpg" alt="PapuaLogistik Digital — Offline-First Hybrid Logistics Platform" width="100%" />
+<img src="docs/banner.jpg" alt="PapuaLogistik Digital — Sistem Distribusi Logistik Offline-First" width="100%" />
 
 <br />
 
-# 🚚 PapuaLogistik Digital — v1.2.0
+# PapuaLogistik Digital (`v1.0.0`)
 
-**Sistem Distribusi Logistik & Hasil Bumi *Offline-First* untuk Pegunungan Tengah Papua**
-
+[![Version](https://img.shields.io/badge/Version-v1.0.0%20(app%201.2.0%2B3)-1B4332?logo=github&logoColor=white)](https://github.com/MAAAOTWRANK1/papualogistik/releases)
+[![Platform](https://img.shields.io/badge/Platform-Android%20API%2023%2B-3DDC84?logo=android&logoColor=white)](#5-panduan-cepat-quick-start)
+[![Stack](https://img.shields.io/badge/Stack-Flutter%20%26%20Dart%203.8%2B-02569B?logo=flutter&logoColor=white)](#4-struktur-monorepo)
+[![Storage](https://img.shields.io/badge/Storage-Sembast%20%2B%20SQLite%20WAL-003B57?logo=sqlite&logoColor=white)](#2-arsitektur-sistem)
 [![CI](https://github.com/MAAAOTWRANK1/papualogistik/actions/workflows/ci.yml/badge.svg)](https://github.com/MAAAOTWRANK1/papualogistik/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v1.2.0-1B4332?logo=github&logoColor=white)](https://github.com/MAAAOTWRANK1/papualogistik/releases/tag/v1.2.0)
-[![License: MIT](https://img.shields.io/badge/License-MIT-C99700.svg)](LICENSE)
-[![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
-[![Dart](https://img.shields.io/badge/Dart-3.8%2B-0175C2?logo=dart&logoColor=white)](https://dart.dev)
-[![Android](https://img.shields.io/badge/Android-API%2023%2B%20(22.97%20MB)-3DDC84?logo=android&logoColor=white)](https://github.com/MAAAOTWRANK1/papualogistik/releases/tag/v1.0.0)
-[![Tests](https://img.shields.io/badge/QA%2FQC-46%2F46%20Tests%20Passing-2ea44f?logo=checkmarx&logoColor=white)](#-ringkasan-qaqc)
-
-*End-to-end production-ready mobile + backend monorepo (**Flutter · Dart Shelf · SQLite WAL · Offline-First**) — Final Project MPPL.*
 
 </div>
 
----
-
-## 🎯 Latar Belakang & Solusi
-
-Distribusi hasil bumi dan kebutuhan pokok di **Pegunungan Tengah Papua** menghadapi tiga tantangan utama: konektivitas seluler yang terputus-putus (*intermittent / blank-spot*), tingginya biaya dan ketidaktransparanan ongkos angkut, serta rentannya pencatatan manual terhadap duplikasi dan selisih pembayaran.
-
-**PapuaLogistik Digital v1.2.0** menjawab tantangan tersebut dengan arsitektur **hybrid offline-first** yang siap beroperasi di lapangan nyata:
-
-- **100% Offline-First di Kampung:** Agen distribusi dan toko kampung tetap mencatat setor hasil bumi, kiriman barang, foto bukti, dan tag GPS tanpa sinyal hingga **7 hari** menggunakan penyimpanan lokal **Sembast**.
-- **Sinkronisasi Tahan Putus & Estafet `.plg`:** Mendukung sinkronisasi Wi-Fi/Hotspot ke server laptop maupun **Estafet Offline (`.plg`)** via Bluetooth/Quick Share/WhatsApp dengan *idempotency ID* anti-duplikat.
-- **Keamanan & Akuntabilitas Koperasi:** Autentikasi PIN tergaram (**PBKDF2-HMAC-SHA256**), **Rate Limiter** anti *brute-force* (HTTP 429), **Auto-Lock PIN 15 menit**, *append-only Audit Trail*, serta **Backup/Restore ber-checksum SHA-256**.
-
-> [!NOTE]
-> Seluruh nama orang, kampung, harga, dan angka transaksi bawaan pada mode demo merupakan **data contoh**.
+**PapuaLogistik Digital** adalah sistem distribusi hasil bumi dan kebutuhan pokok berbasis *offline-first* untuk koperasi pegunungan Papua yang melayani 2.400 warga melalui agen distribusi dan toko kampung. Aplikasi ini dirancang agar tetap operasional di area *blank spot* sinyal, hemat daya, dan ringan dijalankan pada ponsel Android *low-end* (API 23+). Seluruh alur transaksi, penetapan tarif zona, verifikasi kiriman, hingga batch pembayaran terhubung secara atomik ke server kantor lokal maupun *hub* kecamatan.
 
 ---
 
-## 💡 Engineering Highlights (Keputusan Arsitektur & Dampak)
+## 1. Masalah Operasional & Solusi Sistem
 
-Dirancang sebagai proyek *full-stack* monorepo siap produksi dengan fokus pada **reliabilitas di jaringan ekstrem**, **keamanan**, dan **efisiensi perangkat *low-end***:
-
-- **Shared Domain Core (`papua_core`)**: Satu *codebase* Dart murni dipakai bersama oleh klien Android dan Server REST sehingga validasi tarif, RBAC, checksum integritas, dan skema JSON selalu sinkron tanpa duplikasi logika.
-- **Konkurensi & Ketahanan Data**: Migrasi *zero-downtime* dari JSON ke **SQLite WAL Mode** (`PRAGMA journal_mode=WAL`) + **FIFO `AsyncMutex`** untuk mencegah *race condition* saat puluhan perangkat menyinkronkan data bersamaan, dilengkapi **Auto-Backup SHA-256** (retensi 14 hari).
-- **Keamanan Berlapis**: Hashing PIN **PBKDF2-HMAC-SHA256** (10.000 iterasi, perbandingan *constant-time*), **Rate Limiter** IP+akun (HTTP `429`), **TTL Sesi** adaptif (30 hari lapangan / 7 hari kantor), **Auto-Lock PIN 15 menit** offline, serta redaksi kredensial otomatis di log server.
-- **Optimasi Perangkat *Low-End***: Pengurangan ukuran APK lebih dari **60%** (dari `68,0 MB` → **`22,97 MB`** `armeabi-v7a` / **`26,50 MB`** `arm64-v8a`) melalui **R8 Minification**, **Resource Shrinking**, dan **Split-per-ABI** dengan dukungan `minSdk = 23` (Android 6.0+).
-- **Privasi Kriptografis & Zero-Knowledge Proof (`UU 27/2022 PDP`)**: Implementasi **Schnorr Non-Interactive Zero-Knowledge Proof (RFC 3526 1536-bit)** untuk verifikasi identitas warga tanpa membuka PII (*prove* `1,08 ms`, *verify* `7,07 ms`) serta **Enkripsi Data-at-Rest Sembast** (*Encrypt-then-MAC* SHA-256-CTR + HMAC-SHA256, `0,100 ms/record`) agar file `.db` di HP tetap berupa *ciphertext*.
-- **Teruji *Load & Chaos* ([`docs/BENCHMARK_KEAMANAN.md`](docs/BENCHMARK_KEAMANAN.md))**: 20 perangkat sinkron serentak (**100/100 transaksi dalam `16 ms`**, 0 *race condition*), uji *chaos* 40% *retry* putus koneksi (0 *data loss*, 0 duplikat), dan 100% penolakan paket `.plg` palsu.
+| Permasalahan Lapangan | Target Dampak | Solusi di PapuaLogistik |
+| :--- | :--- | :--- |
+| Pencatatan manual (*spreadsheet* & WhatsApp) memicu **selisih catatan 14%** | Selisih catatan **≤ 5%** | Pencatatan digital *offline-first* (Sembast terenkripsi), validasi data otomatis, sinkronisasi atomik anti-duplikat, & *Audit Trail*. |
+| Persetujuan manual membuat **pembayaran ke warga memakan waktu 14 hari** | Pembayaran **≤ 7 hari** | Monitoring transaksi real-time & **Batch Pembayaran harian** langsung di Dashboard Kantor. |
+| **17% pengiriman tidak memenuhi standar** & sulit ditelusuri per individu | Ketidaksesuaian **≤ 10%** | **Label QR unik per transaksi**, pemindaian QR & konfirmasi mutu oleh **Toko Kampung**, serta lampiran foto bukti terkompresi + GPS offline. |
+| **39% pengguna koneksi tidak stabil**, cuaca & penerbangan perintis menghambat akses | Sinkronisasi stabil tanpa sinyal | Arsitektur **Offline-First (tahan hingga 7 hari)**, **Hub Store-and-Forward**, dan **Sinkronisasi Estafet (`.plg`)** via Bluetooth / Quick Share / WhatsApp. |
+| **Literasi digital beragam** & warga tidak memiliki smartphone memadai | Adopsi tinggi tanpa beli HP warga | Model **layanan dibantu agen** dengan UI kontras tinggi, tombol besar, cetak struk thermal 58mm, dan alur pencatatan cepat. |
+| **Tarif kurang transparan** & kekhawatiran penyalahgunaan data harga | Transparansi & perlindungan data | **Formula tarif zona terversi** yang tercetak di struk, **laporan harga agregat** (minimal 3 warga agar harga individu tidak tertebak), verifikasi keaslian warga tanpa membuka data pribadi, serta proteksi **PIN PBKDF2** & RBAC. |
 
 ---
 
-## 🏗️ Arsitektur Sistem
+## 2. Arsitektur Sistem
 
 ```mermaid
 flowchart LR
-    subgraph Kampung["📍 Kampung (Offline-First · HP Low-End)"]
-        A["📱 HP Agen Distribusi\n(Flutter + Sembast + Auto-Lock PIN)"]
-        T["🏪 HP Toko Kampung\n(Pindai QR + Konfirmasi + Foto/GPS)"]
-        P["🖨️ Printer Thermal 58mm\n(ESC/POS Wi-Fi/LAN / RawBT)"]
-        A -.-> P
-        A -. "Estafet Offline (.plg)\nBluetooth / Quick Share" .-> T
-    end
+    W["Warga Kampung<br/>(Tatap Muka, Terima Struk QR 58mm)"]
+    AT["Aplikasi Agen & Toko<br/>(Flutter Android, Offline-First Sembast Terenkripsi)"]
+    SYNC["Jalur Sinkronisasi<br/>• Wi-Fi / Hotspot (QR Pairing)<br/>• Hub Kecamatan (Store-and-Forward)<br/>• Paket Estafet (.plg)"]
+    SRV["Server Kantor Koperasi<br/>(Dart Shelf + SQLite WAL + Auto-Backup SHA-256)"]
 
-    subgraph Hub["📡 Hub Kecamatan (Opsional)"]
-        H["Hub Server (Dart Shelf)\nStore-and-Forward + Cache Sesi + AsyncMutex"]
-    end
-
-    subgraph Cloud["🏢 Kantor Koperasi / Server Lokal Laptop"]
-        C["Cloud Server (Dart Shelf + SQLite WAL)\nSingle Source of Truth · data/media/ · data/backups/ · data/logs/"]
-        K["📊 Dashboard Kantor\n(MOV, Batch Bayar, Master & PIN, CSV, Rekap PDF)"]
-        K <--> C
-    end
-
-    A -->|"QR Pairing + Sinkron HTTP"| H
-    T -->|"Konfirmasi QR"| H
-    H -->|"Teruskan Periodik"| C
-    A -.->|"Sinkron Langsung (Hotspot)"| C
-    T -.->|"Sinkron Langsung (Hotspot)"| C
+    W -->|"Setor hasil bumi /<br/>terima barang"| AT
+    AT -->|"Struk thermal 58mm<br/>& label QR"| W
+    AT -->|"Antrean outbox atomik<br/>(tahan s.d. 7 hari offline)"| SYNC
+    SYNC -->|"REST API terautentikasi<br/>& idempoten"| SRV
+    SRV -->|"Master data, tarif zona,<br/>& status batch bayar"| AT
 ```
 
-### Struktur Repositori
+---
 
-| Path | Peran |
-| :--- | :--- |
-| [`app/`](app/) | Aplikasi **Flutter** (Android API 23+ & Web) untuk peran **Agen**, **Toko Kampung**, dan **Dashboard Kantor**. |
-| [`papua_core/`](papua_core/) | Paket **Dart murni** (model domain, tarif zona, PBKDF2 PIN, TTL sesi, `AsyncMutex`, sanitasi foto/GPS, estafet `.plg`, MOV, CSV, ESC/POS 58mm). |
-| [`server/`](server/) | Backend **REST API** (`shelf` + `sqlite3` WAL mode) dengan auto-migrasi `cloud.json`, QR Pairing (`GET /pairing`), rate limiter 429, auto-backup 14 hari, dan structured daily logging. |
-| [`mulai_server_demo.bat`](mulai_server_demo.bat) / [`.sh`](mulai_server_demo.sh) | Skrip sekali klik untuk menyalakan server lokal port `8080`, menampilkan IP Hotspot laptop, dan mencetak **ASCII QR Pairing**. |
-| [`UAT_CHECKLIST.md`](UAT_CHECKLIST.md) | Daftar skenario uji lapangan (**UAT**) & naskah **Live Demo 5 Menit** untuk presentasi MPPL. |
-| [`DEPLOY_PRODUKSI.md`](DEPLOY_PRODUKSI.md) | Panduan rilis produksi: keystore Android, reverse proxy HTTPS (Caddy/Nginx), `systemd`, dan SOP Backup/Restore. |
-| [`docs/BENCHMARK_KEAMANAN.md`](docs/BENCHMARK_KEAMANAN.md) | Laporan riset privasi (Schnorr NIZKP & Encrypt-then-MAC) serta hasil *Load, Concurrency, & Chaos Benchmark* (`server/bin/benchmark.dart`). |
+## 3. Fitur Utama & Batasan Ruang Lingkup
+
+### Fitur Berdasarkan Peran
+
+- **Agen Distribusi**
+  - Registrasi warga dampingan & kampung secara offline dengan perlindungan identitas lokal.
+  - Pencatatan transaksi setor hasil bumi & kirim kebutuhan pokok (perhitungan tarif zona otomatis).
+  - Lampiran opsional **foto bukti terkompresi** (JPEG maks. 1024px) & **koordinat GPS offline**.
+  - Cetak struk **thermal 58mm (ESC/POS)** via Wi-Fi/LAN (port 9100), salin teks RawBT/SMS, label QR, serta cek keaslian transaksi tanpa membuka data pribadi warga.
+  - Ekspor antrean transaksi menjadi **Paket Estafet (`.plg`)** ber-HMAC untuk dikirim lewat kurir lain.
+- **Toko Kampung**
+  - Pemindaian **QR label kiriman** dengan kamera perangkat.
+  - Konfirmasi penerimaan barang, pencatatan mutu/selisih fisik, serta lampiran foto & GPS secara offline maupun online.
+- **Kantor Koperasi**
+  - Dashboard indikator operasional (**MOV**), status kiriman, dan ringkasan harian.
+  - CRUD & pengaturan status **Aktif/Non-aktif** Master Data (kampung/zona, barang, agen, toko).
+  - Penetapan **formula tarif zona terversi** dan pengelolaan **Batch Pembayaran harian**.
+  - **Audit Trail**, **laporan harga agregat** (ambang minimal 3 warga), impor Paket Estafet (`.plg`), ekspor **CSV** ter-sanitasi, cetak **Laporan Rekap PDF**, serta **Backup & Restore** ber-checksum SHA-256.
+- **Keamanan & Optimasi Perangkat**
+  - Autentikasi **PIN PBKDF2-HMAC-SHA256** per perangkat, **Rate Limiter** (HTTP `429` dengan proteksi *lockout* terhadap *flooding*), dan validasi sesi (`Authorization` + `X-Perangkat-Id`).
+  - **Auto-Lock PIN offline** setelah 15 menit *background*, pencabutan sesi instan dari kantor, dan **enkripsi database lokal Sembast** (dengan auto-migrasi dari basis data lama).
+  - **QR Pairing** tanpa mengetik IP manual (`GET /pairing` + ASCII QR di terminal server).
+  - Optimasi build Android **split-per-ABI** (`arm64-v8a` & `armeabi-v7a`) dengan R8 *minification* & *resource shrinking* untuk HP *low-end* (`minSdk 23`).
+
+### Batasan Ruang Lingkup (Out of Scope `v1.0.0`)
+
+Demi menjaga fokus operasional lapangan dan stabilitas perangkat, fitur berikut **tidak** disertakan pada rilis `v1.0.0`:
+- Aplikasi mandiri untuk warga (seluruh transaksi warga tetap dibantu agen distribusi).
+- Prediksi permintaan atau rekomendasi stok berbasis *machine learning*.
+- Pelacakan jadwal atau posisi penerbangan perintis secara real-time.
+- Integrasi *payment gateway* atau transfer perbankan otomatis.
 
 ---
 
-## ✨ Daftar Fitur Utama (Fase 1 – Fase 5)
+## 4. Struktur Monorepo
 
-| Modul | Fitur Terimplementasi |
-| :--- | :--- |
-| **Desain & UX Lapangan** | Antarmuka **Lembah Pegunungan Tengah** bermotif **Noken**, kartu barang bergambar (target catat **≤ 3 menit**), timer transaksi, peringatan offline hari ke-5 & merah hari ke-7. |
-| **Keamanan & Privasi Warga** | Login **PIN PBKDF2-HMAC-SHA256** (4–8 digit) per perangkat, **Rate Limiter** (maks. 5 gagal → blokir 15 menit HTTP `429` tahan *flooding eviction*), **TTL Sesi** (30 hari lapangan / 7 hari kantor), **Auto-Lock PIN** 15 menit *background* (100% offline), **Enkripsi Database Lokal** (auto-migrasi otomatis dari `v1.0.x`), serta **Verifikasi Keaslian Warga Tanpa Buka Data Pribadi** langsung di layar Struk & Daftar Warga. |
-| **Koneksi Instan (QR Pairing)** | Server mencetak **ASCII QR Code** di terminal & menyajikan `GET /pairing` di browser laptop; HP cukup ketuk **"Pindai QR Server Laptop"** tanpa mengetik IP manual. |
-| **Master Data & RBAC** | CRUD Kampung/Zona, Barang & Harga, Agen, dan Toko dari Dashboard Kantor; **Soft-Delete (Aktif/Non-aktif)** yang langsung mencabut sesi HP perangkat terkait; proteksi 401/403 & cek kompatibilitas `X-App-Version` (HTTP `426`). |
-| **Bukti Fisik Lapangan** | Lampiran opsional **Foto Bukti Kompresi** (JPEG maks. 1024px / ~150 KB disimpan terpisah di `data/media/`) & **Koordinat GPS Offline** (`lat`, `lng`, `akurasi`) secara *graceful* pada transaksi setor Agen & konfirmasi Toko. |
-| **Sinkronisasi & Estafet `.plg`** | *Store-and-forward* anti-duplikat (idempotency ID), `AsyncMutex` FIFO anti *race condition*, serta **Ekspor/Impor Paket Estafet (`.plg`)** ber-checksum SHA-256 via Bluetooth / Quick Share / WhatsApp. |
-| **Struk, Thermal, CSV & PDF** | Label **QR Kiriman**, **Cetak Struk Thermal 58mm (ESC/POS)** via Wi-Fi/LAN (port 9100) atau salin teks RawBT/SMS, **Ekspor CSV** (Transaksi, MOV, Audit, Batch, Harga), dan **Laporan Rekap PDF A4 Siap Cetak** untuk pengurus koperasi. |
-| **Ketahanan Data Server** | Database **SQLite WAL Mode** (`journal_mode=WAL`, `synchronous=NORMAL`) dengan auto-migrasi dari `cloud.json`, **Auto-Backup Harian** ber-checksum **SHA-256** (retensi 14 hari) di `data/backups/`, salinan pra-restore `.bak`, & **Structured File Logging** harian dengan redaksi kredensial di `data/logs/`. |
+```text
+papualogistik/
+├── app/                      # Aplikasi Flutter (Android API 23+ & Web)
+│   ├── android/              # Konfigurasi Gradle, ProGuard/R8, & izin Android
+│   ├── lib/
+│   │   ├── data/             # LocalStore Sembast, enkripsi lokal, & auto-migrasi DB
+│   │   ├── state/            # AppState offline-first, outbox, sesi, & Auto-Lock
+│   │   ├── ui/               # Layar Agen, Toko, Kantor, QR Pairing, & cetak PDF/Thermal
+│   │   └── main.dart         # Entry point & Global Error Handler
+│   └── test/                 # Unit & widget test aplikasi
+├── papua_core/               # Paket Dart murni (dipakai bersama oleh app & server)
+│   ├── lib/src/              # Model domain, tarif zona, PBKDF2, AsyncMutex, estafet .plg, MOV, CSV, ESC/POS
+│   └── test/                 # Unit test logika inti & kriptografi
+├── server/                   # Backend REST API (Dart Shelf + SQLite WAL)
+│   ├── bin/
+│   │   ├── server.dart       # CLI server mode cloud & mode hub + ASCII QR Pairing
+│   │   └── benchmark.dart    # Load, concurrency, & chaos benchmark
+│   ├── lib/src/              # SQLite WAL store, Rate Limiter, Auto-Backup, MediaStore, Logger
+│   └── test/                 # Unit & HTTP integration test server
+├── docs/                     # Aset visual & laporan benchmark keamanan
+├── mulai_server_demo.bat     # Skrip cepat Windows (nyalakan server lokal + tampilkan QR)
+├── mulai_server_demo.sh      # Skrip cepat macOS/Linux
+├── DEPLOY_PRODUKSI.md        # Panduan deployment VPS, HTTPS, keystore, & SOP backup
+└── UAT_CHECKLIST.md          # Skenario uji lapangan (UAT) & alur demo operasional
+```
 
 ---
 
-## ✅ Ringkasan QA/QC
+## 5. Panduan Cepat (Quick Start)
 
-Seluruh suite pengujian otomatis dan analisis statis terverifikasi **100% hijau** pada rilis `v1.2.0`:
+### Prasyarat
+- **Dart SDK** `^3.8.0`
+- **Flutter SDK** `3.x` (dengan Android SDK untuk build APK)
 
-| Paket | Analisis Statis | Automated Test | Cakupan Pengujian |
-| :--- | :---: | :---: | :--- |
-| **`papua_core`** | `dart analyze`: **0 issues** | **24 / 24 Lulus** | Formula tarif zona, anti-duplikat, RBAC, PBKDF2 PIN, TTL sesi & migrasi, `AsyncMutex` penuh pada seluruh mutasi, SemVer, sanitasi foto/GPS, estafet `.plg` HMAC-SHA256 & strip PII, Schnorr NIZKP 1536-bit, Encrypt-then-MAC lokal, anti tariff-downgrade/backdating/batal pasca konfirmasi, Hub *store-and-forward*, batch bayar, MOV, ekspor CSV aman, ESC/POS 58mm |
-| **`server`** | `dart analyze`: **0 issues** | **11 / 11 Lulus** | Alur HTTP HP → Hub → Cloud, proteksi 401/403 (termasuk Hub `/teruskan`), security headers & CSP, Rate Limiter 429 + global lockout & proteksi *flooding eviction*, anti `X-Forwarded-For` spoofing, bootstrap `kodeKlaim`, versi protokol 426, migrasi otomatis SQLite WAL, QR Pairing `/pairing`, `MediaFileStore`, `POST /estafet`, Auto-Backup startup & 14 hari + restore SHA-256, structured logging |
-| **`app`** | `flutter analyze`: **0 error, 0 warning** | **11 / 11 Lulus** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur widget Agen hingga Struk & Thermal 58mm, persistent Auto-Lock PIN, encrypted Sembast codec + auto-migrasi DB lama, verifikasi keaslian warga tanpa buka data pribadi, QR Pairing parser, Estafet `.plg` HMAC, & Laporan Rekap PDF |
-| **Total** | **0 error, 0 warning** | **46 / 46 Lulus (100%)** | **Siap Operasional & Portofolio Engineering** |
+### Menjalankan Server Lokal di Laptop
+
+**1. Mode Cloud (Server Utama Kantor — SQLite WAL):**
+```bash
+cd server
+dart pub get
+dart run bin/server.dart --mode cloud --port 8080
+```
+*(Pengguna Windows dapat langsung menjalankan [`mulai_server_demo.bat`](mulai_server_demo.bat), atau `bash mulai_server_demo.sh` di macOS/Linux. Tambahkan flag `--contoh` jika ingin mengisi data simulasi 30 hari.)*
+
+**2. Mode Hub Kecamatan (Store-and-Forward ke Server Utama):**
+```bash
+cd server
+dart run bin/server.dart --mode hub --port 8081 --upstream http://<IP_SERVER_CLOUD>:8080
+```
+
+**3. Pairing HP Android via QR Pairing:**
+1. Sambungkan laptop dan HP Android ke jaringan Wi-Fi atau Hotspot yang sama.
+2. Terminal server otomatis mencetak **ASCII QR Code** dan membuka halaman `http://localhost:8080/pairing`.
+3. Buka aplikasi PapuaLogistik di HP → ketuk **Pindai QR Server Laptop** → arahkan kamera ke QR tersebut.
+
+### Build APK Rilis Produksi (Split-per-ABI)
+
+```bash
+cd app
+flutter pub get
+flutter build apk --release --split-per-abi --dart-define=MODE_PRODUKSI=true
+```
+
+Keluaran APK di `app/build/app/outputs/flutter-apk/` (`minSdk = 23` / Android 6.0+):
+- `app-armeabi-v7a-release.apk` (**23.1 MB**) — untuk HP Android 32-bit / *low-end*
+- `app-arm64-v8a-release.apk` (**26.7 MB**) — untuk HP Android 64-bit modern
+- `app-x86_64-release.apk` (**29.0 MB**) — untuk emulator / perangkat x86_64
+
+---
+
+## 6. Pengujian & QA/QC
+
+Jalankan seluruh analisis statis dan suite pengujian otomatis di ketiga paket:
 
 ```bash
 cd papua_core && dart pub get && dart analyze && dart test
@@ -125,42 +165,18 @@ cd ../server  && dart pub get && dart analyze && dart test
 cd ../app     && flutter pub get && flutter analyze && flutter test
 ```
 
----
-
-## 📱 Target Kompatibilitas & APK Rilis v1.2.0
-
-- **Minimum Android SDK:** `minSdk = 23` (**Android 6.0 Marshmallow** ke atas — ramah HP *low-end* lapangan).
-- **Optimasi Build Produksi:** R8 *code minification* (`isMinifyEnabled = true`), *resource shrinking* (`isShrinkResources = true`), dan **split-per-ABI** untuk ukuran APK yang jauh lebih ringan:
-  - `app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk` — untuk HP Android 64-bit modern.
-  - `app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk` — untuk HP Android 32-bit lawas / *low-end*.
-
-```bash
-cd app
-flutter build apk --release --split-per-abi --dart-define=MODE_PRODUKSI=true
-```
+| Paket | Analisis Statis | Jumlah Tes | Cakupan Utama |
+| :--- | :--- | :---: | :--- |
+| **`papua_core`** | `dart analyze`: **0 issues** | **24** | Tarif zona terversi, PBKDF2 PIN, TTL sesi, `AsyncMutex`, sanitasi foto/GPS, estafet `.plg` HMAC, kriptografi privasi & enkripsi lokal, Hub *store-and-forward*, batch bayar, MOV, CSV, ESC/POS 58mm |
+| **`server`** | `dart analyze`: **0 issues** | **11** | Alur HTTP HP → Hub → Cloud, proteksi 401/403, Rate Limiter 429 & anti-*flooding eviction*, anti-spoofing `X-Forwarded-For`, SQLite WAL & auto-migrasi `cloud.json`, QR `/pairing`, `MediaFileStore`, `POST /estafet`, Auto-Backup startup & 14 hari + restore SHA-256 |
+| **`app`** | `flutter analyze`: **0 error, 0 warning** | **11** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur widget Agen hingga Struk & Thermal 58mm, Auto-Lock PIN, enkripsi Sembast + auto-migrasi DB lama, verifikasi keaslian warga, QR Pairing parser, Estafet `.plg`, & Rekap PDF |
+| **Total** | **0 error, 0 warning** | **46** | **Seluruh suite terverifikasi otomatis (termasuk GitHub Actions CI)** |
 
 ---
 
-## 🚀 Panduan Cepat Live Demo (Server Lokal Laptop + HP Android)
+## 7. Dokumentasi Pendukung
 
-### 1. Menjalankan Server Lokal (Wi-Fi / Hotspot HP)
-1. Nyalakan **Hotspot di HP Android**, lalu sambungkan laptop ke Hotspot tersebut.
-2. **Windows:** Klik dua kali [`mulai_server_demo.bat`](mulai_server_demo.bat) *(atau di macOS/Linux: `bash mulai_server_demo.sh`)*.
-3. Terminal akan menampilkan:
-   - Status database **SQLite (WAL)** (`server/data/papualogistik.db`),
-   - Daftar alamat IP laptop (`http://192.168.x.x:8080`),
-   - **ASCII QR Code** langsung di terminal + tautan browser `http://localhost:8080/pairing`.
-
-### 2. Instalasi APK & Koneksi Instan
-1. Salin `app-arm64-v8a-release.apk` (atau `app-armeabi-v7a-release.apk` untuk HP 32-bit) ke HP Android, lalu instal (izinkan *Instal dari sumber tidak dikenal*).
-2. Buka **PapuaLogistik** → ketuk **Pindai QR Server Laptop** → arahkan kamera ke QR di terminal laptop atau halaman `/pairing`.
-3. Ketuk **Dashboard kantor** untuk membuat **PIN Admin pertama** (4–8 digit), lalu atur PIN untuk Agen/Toko di tab **Master**.
-4. Ikuti naskah demo 5 menit dan verifikasi UAT lengkap di [**`UAT_CHECKLIST.md`**](UAT_CHECKLIST.md).
-
----
-
-## 👨‍💻 Author & Lisensi
-
-Dikembangkan oleh **Muhammad Adi Anugerah Arrahman** ([@MAAAOTWRANK1](https://github.com/MAAAOTWRANK1)) sebagai proyek *end-to-end* **PapuaLogistik Digital**.
-
-Dirilis di bawah lisensi [**MIT License**](LICENSE).
+- [**`DEPLOY_PRODUKSI.md`**](DEPLOY_PRODUKSI.md) — Panduan pembuatan keystore Android, reverse proxy HTTPS (Caddy/Nginx), layanan `systemd`, dan SOP Backup/Restore.
+- [**`UAT_CHECKLIST.md`**](UAT_CHECKLIST.md) — Daftar skenario *User Acceptance Testing* (UAT) lapangan dan panduan demo operasional 5 menit.
+- [**`docs/BENCHMARK_KEAMANAN.md`**](docs/BENCHMARK_KEAMANAN.md) — Dokumentasi teknis privasi, enkripsi lokal, serta hasil *Load, Concurrency, & Chaos Benchmark* (`server/bin/benchmark.dart`).
+- [**`LICENSE`**](LICENSE) — Lisensi MIT.
