@@ -14,7 +14,7 @@
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Dart](https://img.shields.io/badge/Dart-3.8%2B-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![Android](https://img.shields.io/badge/Android-API%2023%2B%20(22.97%20MB)-3DDC84?logo=android&logoColor=white)](https://github.com/MAAAOTWRANK1/papualogistik/releases/tag/v1.0.0)
-[![Tests](https://img.shields.io/badge/QA%2FQC-38%2F38%20Tests%20Passing-2ea44f?logo=checkmarx&logoColor=white)](#-ringkasan-qaqc)
+[![Tests](https://img.shields.io/badge/QA%2FQC-40%2F40%20Tests%20Passing-2ea44f?logo=checkmarx&logoColor=white)](#-ringkasan-qaqc)
 
 *End-to-end production-ready mobile + backend monorepo (**Flutter · Dart Shelf · SQLite WAL · Offline-First**) — Final Project MPPL.*
 
@@ -112,10 +112,10 @@ Seluruh suite pengujian otomatis dan analisis statis terverifikasi **100% hijau*
 
 | Paket | Analisis Statis | Automated Test | Cakupan Pengujian |
 | :--- | :---: | :---: | :--- |
-| **`papua_core`** | `dart analyze`: **0 issues** | **21 / 21 Lulus** | Formula tarif zona, anti-duplikat, RBAC, PBKDF2 PIN, TTL sesi & migrasi, `AsyncMutex`, SemVer, sanitasi foto/GPS, estafet `.plg`, Hub *store-and-forward*, batch bayar, MOV, ekspor CSV, ESC/POS 58mm |
-| **`server`** | `dart analyze`: **0 issues** | **9 / 9 Lulus** | Alur HTTP HP → Hub → Cloud, proteksi 401/403, Rate Limiter 429, versi protokol 426, migrasi otomatis SQLite WAL, QR Pairing `/pairing`, `MediaFileStore`, `POST /estafet`, Auto-Backup 14 hari & restore SHA-256, structured logging |
-| **`app`** | `flutter analyze`: **0 error, 0 warning** | **8 / 8 Lulus** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur widget Agen hingga Struk & Thermal 58mm, Auto-Lock PIN 15 menit, QR Pairing parser, Estafet `.plg`, & Laporan Rekap PDF |
-| **Total** | **0 error, 0 warning** | **38 / 38 Lulus (100%)** | **Siap Operasional & Presentasi MPPL** |
+| **`papua_core`** | `dart analyze`: **0 issues** | **22 / 22 Lulus** | Formula tarif zona, anti-duplikat, RBAC, PBKDF2 PIN, TTL sesi & migrasi, `AsyncMutex`, SemVer, sanitasi foto/GPS, estafet `.plg` HMAC-SHA256 & strip PII, anti tariff-downgrade & backdating, Hub *store-and-forward*, batch bayar, MOV, ekspor CSV, ESC/POS 58mm |
+| **`server`** | `dart analyze`: **0 issues** | **10 / 10 Lulus** | Alur HTTP HP → Hub → Cloud, proteksi 401/403, Rate Limiter 429 + global lockout & eviction, anti `X-Forwarded-For` spoofing, bootstrap `kodeKlaim`, versi protokol 426, migrasi otomatis SQLite WAL, QR Pairing `/pairing`, `MediaFileStore`, `POST /estafet`, Auto-Backup 14 hari & restore SHA-256, structured logging |
+| **`app`** | `flutter analyze`: **0 error, 0 warning** | **8 / 8 Lulus** | Transaksi offline, simulasi putus koneksi, konfirmasi toko, peringatan offline 7 hari, alur widget Agen hingga Struk & Thermal 58mm, persistent Auto-Lock PIN (cold-start & 15 menit), QR Pairing parser, Estafet `.plg` HMAC, & Laporan Rekap PDF |
+| **Total** | **0 error, 0 warning** | **40 / 40 Lulus (100%)** | **Siap Operasional & Presentasi MPPL** |
 
 ```bash
 cd papua_core && dart pub get && dart analyze && dart test

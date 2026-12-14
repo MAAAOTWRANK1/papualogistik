@@ -5,60 +5,94 @@ import 'dart:io';
 import 'package:papua_core/papua_core.dart';
 
 /// Rate limiter in-memory anti brute-force untuk endpoint autentikasi PIN
-/// (`/auth/masuk` dan `/auth/klaim-kantor`) berdasarkan kombinasi IP + pemilikId.
+/// (`/auth/masuk` dan `/auth/klaim-kantor`) berdasarkan kombinasi IP + pemilikId
+/// serta batas global per akun (`pemilikId`) dengan batas memori (eviction) agar tahan DoS.
 class AuthRateLimiter {
   final int maksGagal;
+  final int maksGagalGlobal;
   final Duration durasiBlokir;
+  final int maksEntri;
   final DateTime Function() clock;
 
   final Map<String, _RekamGagal> _rekam = {};
+  final Map<String, _RekamGagal> _rekamAkun = {};
 
   AuthRateLimiter({
     this.maksGagal = 5,
+    this.maksGagalGlobal = 10,
     this.durasiBlokir = const Duration(minutes: 15),
+    this.maksEntri = 5000,
     DateTime Function()? clock,
   }) : clock = clock ?? DateTime.now;
+
+  int get jumlahEntri => _rekam.length;
 
   String _kunci(String ip, String pemilikId) =>
       '${ip.trim()}|${pemilikId.trim().toUpperCase()}';
 
-  /// Mengembalikan sisa durasi blokir bila masih diblokir, atau `null` bila diizinkan.
-  Duration? sisaBlokir(String ip, String pemilikId) {
-    final k = _kunci(ip, pemilikId);
-    final r = _rekam[k];
+  String _kunciAkun(String pemilikId) => pemilikId.trim().toUpperCase();
+
+  void _pangkas(Map<String, _RekamGagal> map) {
+    if (map.length < maksEntri) return;
+    final sekarang = clock();
+    map.removeWhere(
+        (_, r) => r.blokirSampai != null && !sekarang.isBefore(r.blokirSampai!));
+    while (map.length >= maksEntri && map.isNotEmpty) {
+      map.remove(map.keys.first);
+    }
+  }
+
+  Duration? _cekMap(Map<String, _RekamGagal> map, String k) {
+    final r = map[k];
     if (r == null || r.blokirSampai == null) return null;
     final sekarang = clock();
     if (!sekarang.isBefore(r.blokirSampai!)) {
-      _rekam.remove(k);
+      map.remove(k);
       return null;
     }
     return r.blokirSampai!.difference(sekarang);
   }
 
-  /// Mencatat satu percobaan autentikasi gagal. Bila mencapai [maksGagal],
-  /// langsung mengaktifkan blokir sementara selama [durasiBlokir].
-  Duration? catatGagal(String ip, String pemilikId) {
-    final k = _kunci(ip, pemilikId);
+  /// Mengembalikan sisa durasi blokir (per IP+akun maupun global akun) bila masih
+  /// diblokir, atau `null` bila diizinkan.
+  Duration? sisaBlokir(String ip, String pemilikId) {
+    final sIp = _cekMap(_rekam, _kunci(ip, pemilikId));
+    final sAkun = _cekMap(_rekamAkun, _kunciAkun(pemilikId));
+    if (sIp == null) return sAkun;
+    if (sAkun == null) return sIp;
+    return sIp >= sAkun ? sIp : sAkun;
+  }
+
+  Duration? _catatMap(Map<String, _RekamGagal> map, String k, int batas) {
+    _pangkas(map);
     final sekarang = clock();
-    final lama = _rekam[k];
+    final lama = map[k];
     if (lama != null &&
         lama.blokirSampai != null &&
         !sekarang.isBefore(lama.blokirSampai!)) {
-      _rekam.remove(k);
+      map.remove(k);
     }
-    final baru = (_rekam[k]?.gagal ?? 0) + 1;
-    if (baru >= maksGagal) {
-      final sampai = sekarang.add(durasiBlokir);
-      _rekam[k] = _RekamGagal(baru, sampai);
+    final baru = (map[k]?.gagal ?? 0) + 1;
+    if (baru >= batas) {
+      map[k] = _RekamGagal(baru, sekarang.add(durasiBlokir));
       return durasiBlokir;
     }
-    _rekam[k] = _RekamGagal(baru, null);
+    map[k] = _RekamGagal(baru, null);
     return null;
+  }
+
+  /// Mencatat satu percobaan autentikasi gagal pada tingkat IP+akun dan global akun.
+  Duration? catatGagal(String ip, String pemilikId) {
+    final dIp = _catatMap(_rekam, _kunci(ip, pemilikId), maksGagal);
+    final dAkun =
+        _catatMap(_rekamAkun, _kunciAkun(pemilikId), maksGagalGlobal);
+    return dIp ?? dAkun;
   }
 
   /// Menghapus catatan gagal setelah login berhasil.
   void reset(String ip, String pemilikId) {
     _rekam.remove(_kunci(ip, pemilikId));
+    _rekamAkun.remove(_kunciAkun(pemilikId));
   }
 
   /// Format pesan ramah pengguna dengan sisa waktu tunggu.

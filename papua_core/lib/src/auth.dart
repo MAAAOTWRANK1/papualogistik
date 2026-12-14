@@ -200,6 +200,16 @@ class StatusAuth {
   }
 }
 
+/// Menurunkan kunci HMAC-SHA256 khusus Estafet `.plg` untuk satu akun/perangkat
+/// secara deterministik dari `pinHash` tersimpan di server.
+/// Otomatis ikut hangus bila Admin Kantor mengganti PIN akun tersebut.
+String turunkanKunciEstafet(String pinHash, Peran peran, String pemilikId) {
+  final hmac = Hmac(sha256, utf8.encode(pinHash));
+  return hmac
+      .convert(utf8.encode('plg-estafet-v1:${kunciPinPeran(peran, pemilikId)}'))
+      .toString();
+}
+
 /// Sesi perangkat yang telah terverifikasi PIN di server lokal / cloud.
 class SesiPerangkat {
   final String token;
@@ -209,6 +219,9 @@ class SesiPerangkat {
   final DateTime dibuat;
   final DateTime kedaluwarsa;
 
+  /// Kunci rahasia per perangkat untuk menandatangani paket estafet `.plg` (HMAC-SHA256).
+  final String? kunciEstafet;
+
   SesiPerangkat({
     required this.token,
     required this.peran,
@@ -216,6 +229,7 @@ class SesiPerangkat {
     required this.perangkatId,
     required this.dibuat,
     DateTime? kedaluwarsa,
+    this.kunciEstafet,
   }) : kedaluwarsa = kedaluwarsa ?? dibuat.add(ttlSesiUntukPeran(peran));
 
   /// Benar jika sesi sudah melewati batas masa berlaku (`kedaluwarsa`).
@@ -229,6 +243,7 @@ class SesiPerangkat {
         perangkatId: perangkatId,
         dibuat: dibuat,
         kedaluwarsa: sekarang.add(ttlSesiUntukPeran(peran)),
+        kunciEstafet: kunciEstafet,
       );
 
   Map<String, Object?> toJson() => {
@@ -238,6 +253,7 @@ class SesiPerangkat {
         'perangkatId': perangkatId,
         'dibuat': dibuat.toIso8601String(),
         'kedaluwarsa': kedaluwarsa.toIso8601String(),
+        if (kunciEstafet != null) 'kunciEstafet': kunciEstafet,
       };
 
   factory SesiPerangkat.fromJson(Map<String, Object?> j) {
@@ -264,6 +280,7 @@ class SesiPerangkat {
     final kedaluwarsa = kedaluwarsaRaw is String && kedaluwarsaRaw.isNotEmpty
         ? DateTime.parse(kedaluwarsaRaw)
         : dibuat.add(ttlSesiUntukPeran(peran));
+    final kunciEstafetRaw = j['kunciEstafet'];
     return SesiPerangkat(
       token: token,
       peran: peran,
@@ -271,6 +288,9 @@ class SesiPerangkat {
       perangkatId: perangkatId,
       dibuat: dibuat,
       kedaluwarsa: kedaluwarsa,
+      kunciEstafet: kunciEstafetRaw is String && kunciEstafetRaw.isNotEmpty
+          ? kunciEstafetRaw
+          : null,
     );
   }
 }

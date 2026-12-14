@@ -7,9 +7,8 @@ import 'auth.dart';
 import 'models.dart';
 
 /// Paket berkas sinkronisasi estafet offline (`.plg`) yang membungkus antrean
-/// outbox perangkat beserta identitas asal dan checksum integritas SHA-256
-/// agar dapat dibagikan via Bluetooth / Quick Share / WhatsApp lalu diteruskan
-/// ke server oleh kurir lain atau Admin Kantor tanpa duplikasi data.
+/// outbox perangkat beserta identitas asal, checksum integritas SHA-256, dan
+/// tanda tangan autentikasi **HMAC-SHA256** berbasis kunci perangkat.
 class PaketEstafet {
   static const int versiSaatIni = 1;
 
@@ -22,6 +21,9 @@ class PaketEstafet {
   final List<CatatanSinkron> catatan;
   final String checksumSha256;
 
+  /// Tanda tangan HMAC-SHA256 atas `checksumSha256` menggunakan `kunciEstafet` perangkat asal.
+  final String? tandaTanganHmac;
+
   const PaketEstafet({
     required this.versi,
     required this.idPaket,
@@ -31,9 +33,16 @@ class PaketEstafet {
     required this.dibuatPada,
     required this.catatan,
     required this.checksumSha256,
+    this.tandaTanganHmac,
   });
 
-  /// Membuat paket estafet baru dengan checksum SHA-256 otomatis.
+  /// Menghitung tanda tangan HMAC-SHA256 untuk checksum paket estafet.
+  static String hitungHmac(String checksumSha256, String kunciHmac) =>
+      Hmac(sha256, utf8.encode(kunciHmac))
+          .convert(utf8.encode(checksumSha256))
+          .toString();
+
+  /// Membuat paket estafet baru dengan checksum SHA-256 dan tanda tangan HMAC-SHA256.
   factory PaketEstafet.buat({
     required String idPaket,
     required String perangkatId,
@@ -41,6 +50,7 @@ class PaketEstafet {
     required String pemilikId,
     required DateTime dibuatPada,
     required List<CatatanSinkron> catatan,
+    String? kunciHmac,
   }) {
     final muatan = _muatanKanonik(
       versi: versiSaatIni,
@@ -52,6 +62,9 @@ class PaketEstafet {
       catatan: catatan,
     );
     final hash = sha256.convert(utf8.encode(jsonEncode(muatan))).toString();
+    final sig = (kunciHmac != null && kunciHmac.isNotEmpty)
+        ? hitungHmac(hash, kunciHmac)
+        : null;
     return PaketEstafet(
       versi: versiSaatIni,
       idPaket: idPaket,
@@ -61,6 +74,7 @@ class PaketEstafet {
       dibuatPada: dibuatPada,
       catatan: catatan,
       checksumSha256: hash,
+      tandaTanganHmac: sig,
     );
   }
 
@@ -83,7 +97,7 @@ class PaketEstafet {
         'catatan': [for (final c in catatan) c.toJson()],
       };
 
-  /// Memverifikasi integritas paket (checksum SHA-256 cocok secara constant-time).
+  /// Memverifikasi integritas checksum SHA-256 (constant-time).
   bool get integritasValid {
     final muatan = _muatanKanonik(
       versi: versi,
@@ -96,6 +110,14 @@ class PaketEstafet {
     );
     final hitung = sha256.convert(utf8.encode(jsonEncode(muatan))).toString();
     return samaKonstan(hitung, checksumSha256);
+  }
+
+  /// Memverifikasi keaslian pengirim paket menggunakan HMAC-SHA256 (constant-time).
+  bool verifikasiHmac(String kunciHmac) {
+    final sig = tandaTanganHmac;
+    if (sig == null || sig.isEmpty || kunciHmac.isEmpty) return false;
+    if (!integritasValid) return false;
+    return samaKonstan(hitungHmac(checksumSha256, kunciHmac), sig);
   }
 
   /// Mengonversi paket estafet menjadi [SyncRequest] standar untuk diproses server.
@@ -118,6 +140,7 @@ class PaketEstafet {
           catatan: catatan,
         ),
         'checksumSha256': checksumSha256,
+        if (tandaTanganHmac != null) 'tandaTanganHmac': tandaTanganHmac,
       };
 
   String encode() => jsonEncode(toJson());
@@ -131,6 +154,7 @@ class PaketEstafet {
     final dibuatStr = j['dibuatPada'];
     final checksum = j['checksumSha256'];
     final rawCatatan = j['catatan'];
+    final sigRaw = j['tandaTanganHmac'];
     if (versi == null ||
         idPaket is! String ||
         idPaket.trim().isEmpty ||
@@ -164,6 +188,9 @@ class PaketEstafet {
       dibuatPada: DateTime.parse(dibuatStr),
       catatan: catatan,
       checksumSha256: checksum.trim(),
+      tandaTanganHmac: sigRaw is String && sigRaw.trim().isNotEmpty
+          ? sigRaw.trim()
+          : null,
     );
   }
 

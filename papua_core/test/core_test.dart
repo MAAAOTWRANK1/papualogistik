@@ -506,9 +506,34 @@ void main() {
     expect(mediaTersimpan.containsKey('AG01-00099-MEDIA'), isTrue);
   });
 
-  test('Fase 5: Paket Estafet (.plg) validasi checksum SHA-256 & anti-duplikat',
+  test('Fase 5: Paket Estafet (.plg) validasi HMAC-SHA256, anti-duplikat, & strip PII',
       () async {
+    final sAg01 = await cloud.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP-AG01',
+      pin: pinDemoDefault,
+    );
+    expect(sAg01.kunciEstafet, isNotNull);
+
     final t = setor('AG01-00100-ESTAFET');
+
+    // Paket palsu (tanpa HMAC valid, meski SHA-256 cocok) WAJIB ditolak 403!
+    final paketPalsu = PaketEstafet.buat(
+      idPaket: 'PLG-AG01-PALSU',
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      dibuatPada: now,
+      catatan: [cat(t)],
+    );
+    expect(paketPalsu.integritasValid, isTrue);
+    await expectLater(
+      cloud.teruskanEstafet(paketPalsu, 'Toko Jahat'),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
+
+    // Paket resmi bertanda tangan HMAC-SHA256 dari perangkat AG01
     final paket = PaketEstafet.buat(
       idPaket: 'PLG-AG01-001',
       perangkatId: 'HP-AG01',
@@ -516,8 +541,10 @@ void main() {
       pemilikId: 'AG01',
       dibuatPada: now,
       catatan: [cat(t)],
+      kunciHmac: sAg01.kunciEstafet,
     );
     expect(paket.integritasValid, isTrue);
+    expect(paket.verifikasiHmac(sAg01.kunciEstafet!), isTrue);
 
     final encoded = paket.encode();
     final decoded = PaketEstafet.decode(encoded);
@@ -528,11 +555,74 @@ void main() {
     final rusak = encoded.replaceFirst('AG01-00100-ESTAFET', 'AG01-99999-PALSU');
     expect(() => PaketEstafet.decode(rusak), throwsA(isA<ApiException>()));
 
-    // Teruskan lewat CloudService -> diterima pertama kali, duplikat kedua kali
+    // Teruskan lewat CloudService -> diterima pertama kali, duplikat kedua kali,
+    // dan TIDAK membocorkan data warga/transaksi AG01 ke kurir!
     final r1 = await cloud.teruskanEstafet(decoded, 'Admin Kantor');
     expect(r1.diterima, ['AG01-00100-ESTAFET']);
+    expect(r1.warga, isEmpty);
+    expect(r1.transaksi, isEmpty);
     final r2 = await cloud.teruskanEstafet(decoded, 'Admin Kantor');
     expect(r2.duplikat, ['AG01-00100-ESTAFET']);
     expect(r2.diterima, isEmpty);
+  });
+
+  test('Audit Keamanan: tolak tariff downgrade > 7 hari & backdating > 30 hari',
+      () async {
+    var waktu = DateTime(2026, 7, 1, 9, 0);
+    final st = buatDataContoh(waktu, denganRiwayat: false);
+    final c = CloudService(st, clock: () => waktu);
+    final wId = st.warga.values.firstWhere((w) => w.agenId == 'AG01').id;
+    final m1 = await c.master();
+    final items = [ItemTransaksi('kopi', 2, 55000)];
+
+    // 1. Backdating > 30 hari ditolak
+    final txLama = Transaksi(
+      id: 'AG01-BACKDATE',
+      jenis: JenisTransaksi.setor,
+      agenId: 'AG01',
+      kampungId: 'K01',
+      wargaId: wId,
+      items: items,
+      tarifVersi: m1.tarif.versi,
+      tarif: m1.tarif.hitung(items, m1.barangById, m1.kampungById['K01']!).total,
+      dibuat: waktu.subtract(const Duration(days: 35)),
+    );
+    final rBack = await c.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: [CatatanSinkron(txLama.id, 'transaksi', txLama.toJson())],
+      waktuPerangkat: waktu,
+    ));
+    expect(rBack.ditolak.containsKey('AG01-BACKDATE'), isTrue);
+
+    // 2. Kantor naikkan tarif ke versi 2; 10 hari kemudian transaksi pakai versi 1 ditolak
+    await c.tetapkanTarif(
+      biayaTetap: 3000,
+      perKg: const {1: 2000, 2: 4000, 3: 6000},
+      oleh: 'Kantor',
+    );
+    waktu = waktu.add(const Duration(days: 10));
+    final txDowngrade = Transaksi(
+      id: 'AG01-DOWNGRADE',
+      jenis: JenisTransaksi.setor,
+      agenId: 'AG01',
+      kampungId: 'K01',
+      wargaId: wId,
+      items: items,
+      tarifVersi: 1,
+      tarif: m1.tarif.hitung(items, m1.barangById, m1.kampungById['K01']!).total,
+      dibuat: waktu,
+    );
+    final rDown = await c.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: [
+        CatatanSinkron(txDowngrade.id, 'transaksi', txDowngrade.toJson())
+      ],
+      waktuPerangkat: waktu,
+    ));
+    expect(rDown.ditolak.containsKey('AG01-DOWNGRADE'), isTrue);
   });
 }

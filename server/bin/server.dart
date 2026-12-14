@@ -47,6 +47,14 @@ Future<void> main(List<String> args) async {
     ..addOption('cors',
         defaultsTo: Platform.environment['PLG_CORS_ORIGIN'],
         help: 'Daftar origin CORS dipisah koma (opsional)')
+    ..addFlag('trust-proxy',
+        defaultsTo: false,
+        help:
+            'Percayai header X-Forwarded-For hanya bila di belakang reverse proxy lokal (Caddy/Nginx)')
+    ..addOption('kode-klaim',
+        defaultsTo: Platform.environment['PLG_KODE_KLAIM'],
+        help:
+            'Kode bootstrap opsional untuk melindungi /auth/klaim-kantor pertama kali')
     ..addFlag('help', abbr: 'h', negatable: false);
   final a = p.parse(args);
   if (a['help'] as bool) {
@@ -65,6 +73,8 @@ Future<void> main(List<String> args) async {
           .toList();
   final port = int.parse(a['port'] as String);
   final host = a['host'] as String;
+  final trustProxy = a['trust-proxy'] as bool;
+  final kodeKlaim = a['kode-klaim'] as String?;
   final daftarLan = await _daftarAlamatLan(port);
   final pairingUrl = daftarLan.isNotEmpty ? daftarLan.first : 'http://localhost:$port';
 
@@ -125,6 +135,8 @@ Future<void> main(List<String> args) async {
         logger: logger,
         pairingUrl: pairingUrl,
         pairingAlternatif: daftarLan,
+        trustProxy: trustProxy,
+        kodeKlaim: kodeKlaim,
         onBeforeRestore: () {
           final bak = sqliteStore.cadangkanSebelumRestore();
           if (bak != null) {
@@ -179,6 +191,7 @@ Future<void> main(List<String> args) async {
         logger: logger,
         pairingUrl: pairingUrl,
         pairingAlternatif: daftarLan,
+        trustProxy: trustProxy,
       ),
       host,
       port,

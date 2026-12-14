@@ -117,10 +117,16 @@ Map<String, Object?> _ekstrakObjekMaster(
   return map;
 }
 
+/// Menentukan aktor resmi audit trail yang selalu terikat pada sesi terautentikasi
+/// (mencegah spoofing aktor melalui field `oleh` dari klien).
 String _ekstrakOleh(Map<String, Object?> body, SesiPerangkat sesi) {
+  final resmi = '${sesi.pemilikId} (${sesi.perangkatId})';
   final raw = body['oleh'];
-  if (raw is String && raw.trim().isNotEmpty) return raw.trim();
-  return 'Kantor (${sesi.perangkatId})';
+  if (raw is String && raw.trim().isNotEmpty) {
+    final label = raw.trim();
+    if (label != resmi) return '$resmi · $label';
+  }
+  return resmi;
 }
 
 bool _originLokal(String origin) {
@@ -131,16 +137,21 @@ bool _originLokal(String origin) {
   return uri.host == 'localhost' || uri.host == '127.0.0.1';
 }
 
-String _ekstrakIp(Request req) {
-  final xff = req.headers['x-forwarded-for'];
-  if (xff != null && xff.trim().isNotEmpty) {
-    return xff.split(',').first.trim();
-  }
+bool _ipLoopback(String ip) =>
+    ip == '127.0.0.1' || ip == '::1' || ip == '::ffff:127.0.0.1';
+
+/// Mengekstrak IP klien secara aman. Header `X-Forwarded-For` HANYA dipercaya
+/// bila [trustProxy] aktif dan koneksi soket berasal dari loopback (Caddy/Nginx lokal).
+String _ekstrakIp(Request req, {bool trustProxy = false}) {
   final info = req.context['shelf.io.connection_info'];
-  if (info is HttpConnectionInfo) {
-    return info.remoteAddress.address;
+  final peerIp = info is HttpConnectionInfo ? info.remoteAddress.address : null;
+  if (trustProxy && peerIp != null && _ipLoopback(peerIp)) {
+    final xff = req.headers['x-forwarded-for'];
+    if (xff != null && xff.trim().isNotEmpty) {
+      return xff.split(',').first.trim();
+    }
   }
-  return 'unknown';
+  return peerIp ?? 'unknown';
 }
 
 Response _tolakRateLimit(Duration sisa) {
@@ -167,10 +178,11 @@ Middleware dasar({
   StructuredFileLogger? logger,
   String serverVersion = versiServerDefault,
   String minAppVersion = minVersiAplikasiDefault,
+  bool trustProxy = false,
 }) =>
     (inner) => (req) async {
           final sw = Stopwatch()..start();
-          final ip = _ekstrakIp(req);
+          final ip = _ekstrakIp(req, trustProxy: trustProxy);
           final perangkatId = req.headers['x-perangkat-id'];
           final origin = req.headers['origin'];
           String? allowOrigin;
@@ -275,6 +287,8 @@ Handler ruteCloud(
   String minAppVersion = minVersiAplikasiDefault,
   String? pairingUrl,
   List<String> pairingAlternatif = const [],
+  bool trustProxy = false,
+  String? kodeKlaim,
 }) {
   final limiter = rateLimiter ?? AuthRateLimiter();
   final r = Router()
@@ -303,10 +317,21 @@ Handler ruteCloud(
     ..get('/auth/status',
         (Request _) async => _json((await cloud.statusAuth()).toJson()))
     ..post('/auth/klaim-kantor', (Request q) async {
-      final ip = _ekstrakIp(q);
+      final ip = _ekstrakIp(q, trustProxy: trustProxy);
       final sisa = limiter.sisaBlokir(ip, 'KANTOR');
       if (sisa != null) return _tolakRateLimit(sisa);
       final b = await _body(q);
+      if (kodeKlaim != null && kodeKlaim.trim().isNotEmpty) {
+        final kirim =
+            (q.headers['x-kode-klaim'] ?? '${b['kodeKlaim'] ?? ''}').trim();
+        if (!samaKonstan(kirim, kodeKlaim.trim())) {
+          limiter.catatGagal(ip, 'KANTOR');
+          throw const ApiException(
+            'Kode klaim bootstrap Admin Kantor tidak valid',
+            statusCode: 403,
+          );
+        }
+      }
       try {
         final sesi = await cloud.klaimKantor(
           perangkatId: _reqStr(b, 'perangkatId'),
@@ -320,7 +345,7 @@ Handler ruteCloud(
       }
     })
     ..post('/auth/masuk', (Request q) async {
-      final ip = _ekstrakIp(q);
+      final ip = _ekstrakIp(q, trustProxy: trustProxy);
       final b = await _body(q);
       final peran = _parsePeran(b['peran']);
       final pemilikId =
@@ -582,6 +607,7 @@ Handler ruteCloud(
         logger: logger,
         serverVersion: serverVersion,
         minAppVersion: minAppVersion,
+        trustProxy: trustProxy,
       ))
       .addHandler(r.call);
 }
@@ -597,6 +623,7 @@ Handler ruteHub(
   String minAppVersion = minVersiAplikasiDefault,
   String? pairingUrl,
   List<String> pairingAlternatif = const [],
+  bool trustProxy = false,
 }) {
   final limiter = rateLimiter ?? AuthRateLimiter();
   final r = Router()
@@ -625,7 +652,7 @@ Handler ruteHub(
     ..get('/auth/status',
         (Request _) async => _json((await hub.upstream.statusAuth()).toJson()))
     ..post('/auth/masuk', (Request q) async {
-      final ip = _ekstrakIp(q);
+      final ip = _ekstrakIp(q, trustProxy: trustProxy);
       final b = await _body(q);
       final peran = _parsePeran(b['peran']);
       final pemilikId =
@@ -674,6 +701,7 @@ Handler ruteHub(
         logger: logger,
         serverVersion: serverVersion,
         minAppVersion: minAppVersion,
+        trustProxy: trustProxy,
       ))
       .addHandler(r.call);
 }

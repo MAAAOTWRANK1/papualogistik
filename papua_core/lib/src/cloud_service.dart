@@ -210,13 +210,15 @@ class CloudService implements CloudApi {
           throw const ApiException('ID perangkat wajib diisi');
         }
         validasiFormatPin(pin);
-        state.pinHash[kunciPinPeran(Peran.kantor, 'KANTOR')] = hashPin(pin);
+        final hashBaru = hashPin(pin);
+        state.pinHash[kunciPinPeran(Peran.kantor, 'KANTOR')] = hashBaru;
         final sesi = SesiPerangkat(
           token: buatTokenSesi(),
           peran: Peran.kantor,
           pemilikId: 'KANTOR',
           perangkatId: devId,
           dibuat: clock(),
+          kunciEstafet: turunkanKunciEstafet(hashBaru, Peran.kantor, 'KANTOR'),
         );
         state.sesi[sesi.token] = sesi;
         _log('KANTOR', 'KLAIM KANTOR', 'PIN Admin Kantor pertama berhasil dibuat',
@@ -279,7 +281,8 @@ class CloudService implements CloudApi {
         if (!verifikasiPin(pin, tersimpan)) {
           _log(idPemilik, 'LOGIN GAGAL', 'Percobaan PIN salah (${peran.name})',
               devId);
-          _changed();
+          // Tidak memanggil _changed() pada login gagal untuk mencegah
+          // write-amplification DoS ke SQLite saat percobaan brute-force.
           throw const ApiException(
               'PIN salah. Periksa kembali PIN perangkat Anda.',
               statusCode: 401);
@@ -293,6 +296,7 @@ class CloudService implements CloudApi {
           pemilikId: idPemilik,
           perangkatId: devId,
           dibuat: sekarang,
+          kunciEstafet: turunkanKunciEstafet(tersimpan, peran, idPemilik),
         );
         state.sesi[sesi.token] = sesi;
         _log(idPemilik, 'MASUK PERANGKAT', 'Sesi ${peran.name} aktif', devId);
@@ -645,6 +649,24 @@ class CloudService implements CloudApi {
         statusCode: 403,
       );
     }
+    // Verifikasi autentisitas pengirim dengan HMAC-SHA256 berbasis kunci perangkat asal.
+    final hashPemilik =
+        state.pinHash[kunciPinPeran(paket.peran, paket.pemilikId)];
+    if (hashPemilik == null || hashPemilik.isEmpty) {
+      throw ApiException(
+        'Akun asal paket (${paket.pemilikId}) belum memiliki PIN aktif di server',
+        statusCode: 403,
+      );
+    }
+    final kunciDiharapkan =
+        turunkanKunciEstafet(hashPemilik, paket.peran, paket.pemilikId);
+    if (!paket.verifikasiHmac(kunciDiharapkan)) {
+      throw const ApiException(
+        'Tanda tangan autentikasi HMAC paket estafet (.plg) tidak valid atau hilang',
+        statusCode: 403,
+      );
+    }
+
     final res = await sinkron(paket.keSyncRequest());
     await writeLock.jalankan(() {
       _log(
@@ -656,7 +678,19 @@ class CloudService implements CloudApi {
       );
       _changed();
     });
-    return res;
+    // Jangan pernah membocorkan data warga / transaksi milik perangkat asal ke kurir!
+    return SyncResponse(
+      diterima: res.diterima,
+      duplikat: res.duplikat,
+      ditolak: res.ditolak,
+      tunda: res.tunda,
+      tujuan: res.tujuan,
+      master: _master(),
+      warga: const [],
+      transaksi: const [],
+      konfirmasi: const [],
+      waktuServer: res.waktuServer,
+    );
   }
 
   SyncResponse _respons(
@@ -791,6 +825,10 @@ class CloudService implements CloudApi {
       return const _HasilProses.tolak(
           'Waktu transaksi terlalu jauh di masa depan (periksa jam HP)');
     }
+    if (t.dibuat.isBefore(now.subtract(const Duration(days: 30)))) {
+      return const _HasilProses.tolak(
+          'Waktu transaksi terlalu jauh di masa lalu (> 30 hari)');
+    }
     final kampung = state.kampung.where((k) => k.id == t.kampungId).firstOrNull;
     if (kampung == null) {
       return const _HasilProses.tolak('Kampung tidak dikenal');
@@ -851,6 +889,14 @@ class CloudService implements CloudApi {
     final versi = state.tarif.where((v) => v.versi == t.tarifVersi).firstOrNull;
     if (versi == null) {
       return _HasilProses.tolak('Versi tarif ${t.tarifVersi} tidak dikenal');
+    }
+    // Cegah tariff downgrade: versi tarif lawas hanya diizinkan dalam masa tenggang
+    // 7 hari setelah tarif terbaru mulai berlaku (toleransi perangkat offline).
+    final tarifAktif = state.tarifAktif;
+    if (versi.versi != tarifAktif.versi &&
+        t.dibuat.isAfter(tarifAktif.berlakuMulai.add(const Duration(days: 7)))) {
+      return _HasilProses.tolak(
+          'Versi tarif ${t.tarifVersi} sudah kedaluwarsa (wajib versi ${tarifAktif.versi})');
     }
     final hitung = versi.hitung(t.items, barang, kampung).total;
     if (hitung != t.tarif) {

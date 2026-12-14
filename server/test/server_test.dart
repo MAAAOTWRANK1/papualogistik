@@ -417,7 +417,13 @@ void main() {
     final c4 = CloudService(buatDataContoh(waktu, denganRiwayat: false),
         clock: () => waktu);
     final srv4 = await io.serve(
-      ruteCloud(c4, kunci: 'rahasia', rateLimiter: limiter, logger: logger),
+      ruteCloud(
+        c4,
+        kunci: 'rahasia',
+        rateLimiter: limiter,
+        logger: logger,
+        trustProxy: true,
+      ),
       'localhost',
       0,
     );
@@ -582,10 +588,15 @@ void main() {
         isTrue);
     expect(media.simpanBase64('BAD', base64Encode([1, 2, 3, 4])), isNull);
 
-    // 4. POST /estafet meneruskan paket .plg milik AG01 lewat sesi Admin Kantor
+    // 4. POST /estafet meneruskan paket .plg bertanda tangan HMAC milik AG01 lewat sesi Kantor
     final kantorApi =
         HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
-    addTearDown(kantorApi.close);
+    final ag01Api =
+        HttpCloudApi('http://localhost:${cloudSrv.port}', kunci: 'rahasia');
+    addTearDown(() {
+      kantorApi.close();
+      ag01Api.close();
+    });
     final sesiKantor = await kantorApi.masuk(
       peran: Peran.kantor,
       pemilikId: 'KANTOR',
@@ -594,6 +605,12 @@ void main() {
     );
     kantorApi.aturSesi(
         token: sesiKantor.token, idPerangkat: sesiKantor.perangkatId);
+    final sesiAg01 = await ag01Api.masuk(
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      perangkatId: 'HP-AG01',
+      pin: pinDemoDefault,
+    );
 
     final m = await kantorApi.master();
     final wAg01 =
@@ -613,6 +630,21 @@ void main() {
       dibuat: DateTime.now(),
       gps: const KoordinatGps(lat: -4.09, lng: 138.94, akurasi: 10),
     );
+    // Paket tanpa HMAC ditolak 403
+    final paketTanpaHmac = PaketEstafet.buat(
+      idPaket: 'PLG-AG01-UNSIGNED',
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      dibuatPada: DateTime.now(),
+      catatan: [CatatanSinkron(t.id, 'transaksi', t.toJson())],
+    );
+    await expectLater(
+      kantorApi.teruskanEstafet(paketTanpaHmac, 'Admin Kantor'),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
+
+    // Paket bertanda tangan HMAC valid diterima & tidak membocorkan PII warga
     final paket = PaketEstafet.buat(
       idPaket: 'PLG-AG01-HTTP',
       perangkatId: 'HP-AG01',
@@ -620,10 +652,67 @@ void main() {
       pemilikId: 'AG01',
       dibuatPada: DateTime.now(),
       catatan: [CatatanSinkron(t.id, 'transaksi', t.toJson())],
+      kunciHmac: sesiAg01.kunciEstafet,
     );
     final r1 = await kantorApi.teruskanEstafet(paket, 'Admin Kantor');
     expect(r1.diterima, [t.id]);
+    expect(r1.warga, isEmpty);
+    expect(r1.transaksi, isEmpty);
     final r2 = await kantorApi.teruskanEstafet(paket, 'Admin Kantor');
     expect(r2.duplikat, [t.id]);
+  });
+
+  test('Audit Keamanan Server: anti X-Forwarded-For spoofing, eviction, & kodeKlaim',
+      () async {
+    // 1. AuthRateLimiter membatasi memori (eviction) & blokir global per akun
+    final lim = AuthRateLimiter(maksGagal: 5, maksGagalGlobal: 6, maksEntri: 3);
+    for (var i = 0; i < 6; i++) {
+      lim.catatGagal('10.0.0.$i', 'AG01');
+    }
+    expect(lim.sisaBlokir('10.0.0.99', 'AG01'), isNotNull);
+    expect(lim.jumlahEntri, lessThanOrEqualTo(3));
+
+    // 2. Tanpa trustProxy, spoofing X-Forwarded-For TIDAK mem-bypass HTTP 429
+    final cSec = CloudService(buatStateProduksi(DateTime.now()));
+    final srvSec = await io.serve(
+      ruteCloud(cSec, kodeKlaim: 'RAHASIA-BOOT', trustProxy: false),
+      'localhost',
+      0,
+    );
+    addTearDown(() => srvSec.close(force: true));
+
+    // /auth/klaim-kantor tanpa kodeKlaim valid ditolak 403
+    final klaimGagal = await http.post(
+      Uri.parse('http://localhost:${srvSec.port}/auth/klaim-kantor'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode({'perangkatId': 'HP-KANTOR', 'pin': '123456'}),
+    );
+    expect(klaimGagal.statusCode, 403);
+
+    // 4 gagal lagi dengan X-Forwarded-For berbeda-beda -> ke-6 tetap diblokir 429!
+    for (var i = 0; i < 4; i++) {
+      final r = await http.post(
+        Uri.parse('http://localhost:${srvSec.port}/auth/klaim-kantor'),
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': '203.0.113.$i',
+        },
+        body: jsonEncode({'perangkatId': 'HP-KANTOR', 'pin': '123456'}),
+      );
+      expect(r.statusCode, 403);
+    }
+    final blocked = await http.post(
+      Uri.parse('http://localhost:${srvSec.port}/auth/klaim-kantor'),
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': '203.0.113.99',
+      },
+      body: jsonEncode({
+        'perangkatId': 'HP-KANTOR',
+        'pin': '123456',
+        'kodeKlaim': 'RAHASIA-BOOT',
+      }),
+    );
+    expect(blocked.statusCode, 429);
   });
 }

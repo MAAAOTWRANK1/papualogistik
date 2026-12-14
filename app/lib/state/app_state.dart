@@ -90,6 +90,9 @@ class AppState extends ChangeNotifier {
   /// Hash PBKDF2 PIN lokal untuk verifikasi ganti peran dan Auto-Lock offline.
   String? _pinHashLokal;
 
+  /// Kunci HMAC-SHA256 per perangkat dari server untuk menandatangani paket `.plg`.
+  String? _kunciEstafet;
+
   /// Batas waktu latar belakang sebelum aplikasi mengunci layar otomatis dengan PIN.
   static const durasiAutoLock = Duration(minutes: 15);
 
@@ -240,6 +243,12 @@ class AppState extends ChangeNotifier {
         pemilikId = s['pemilikId'] as String?;
         tokenSesi = s['tokenSesi'] as String?;
         _pinHashLokal = s['pinHashLokal'] as String?;
+        _kunciEstafet = s['kunciEstafet'] as String?;
+        // Selalu kunci layar saat cold-start bila perangkat sudah login ber-PIN
+        // agar Auto-Lock tidak bisa dilewati dengan menutup paksa (force-close) aplikasi.
+        if (siap && punyaPinLokal) {
+          terkunci = true;
+        }
         sinyal = s['sinyal'] as bool? ?? true;
         hubOtomatis = s['hubOtomatis'] as bool? ?? true;
         offsetHari = s['offsetHari'] as int? ?? 0;
@@ -278,6 +287,8 @@ class AppState extends ChangeNotifier {
         'pemilikId': pemilikId,
         'tokenSesi': tokenSesi,
         'pinHashLokal': _pinHashLokal,
+        'kunciEstafet': _kunciEstafet,
+        'terkunci': terkunci,
         'sinyal': sinyal,
         'hubOtomatis': hubOtomatis,
         'offsetHari': offsetHari,
@@ -425,6 +436,9 @@ class AppState extends ChangeNotifier {
     pemilikId = sesi.pemilikId;
     tokenSesi = sesi.token;
     _pinHashLokal = hashPin(pin);
+    _kunciEstafet = sesi.kunciEstafet;
+    terkunci = false;
+    _waktuLatarBelakang = null;
     if (mode == ModeKoneksi.server) {
       _ambilHttpApi(); // sinkronkan token & X-Perangkat-Id
     }
@@ -488,6 +502,7 @@ class AppState extends ChangeNotifier {
     pemilikId = null;
     tokenSesi = null;
     _pinHashLokal = null;
+    _kunciEstafet = null;
     terkunci = false;
     _waktuLatarBelakang = null;
     _httpApi?.aturSesi(token: null, idPerangkat: null);
@@ -783,6 +798,7 @@ class AppState extends ChangeNotifier {
       pemilikId: pemilikId!,
       dibuatPada: now,
       catatan: List<CatatanSinkron>.of(outbox),
+      kunciHmac: _kunciEstafet,
     );
   }
 
@@ -983,6 +999,8 @@ class AppState extends ChangeNotifier {
     pemilikId = null;
     tokenSesi = null;
     _pinHashLokal = null;
+    _kunciEstafet = null;
+    terkunci = false;
     master = null;
     masterServer = null;
     statusAuthServer = null;

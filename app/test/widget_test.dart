@@ -186,6 +186,14 @@ void main() {
     expect(s.bukaKunciDenganPin(pinDemoDefault), isTrue);
     expect(s.terkunci, isFalse);
 
+    // Simulasi force-close & cold-start ulang: Auto-Lock WAJIB langsung aktif!
+    final sCold = AppState(s.store);
+    await sCold.muat();
+    expect(sCold.siap, isTrue);
+    expect(sCold.terkunci, isTrue);
+    expect(sCold.bukaKunciDenganPin(pinDemoDefault), isTrue);
+    expect(sCold.terkunci, isFalse);
+
     // Global error summary tersimpan lokal & menyensor kredensial
     await s.simpanGalatFatal('Error saat kirim pin=123456 token=rahasia');
     expect(s.galatFatalTerakhir, isNotNull);

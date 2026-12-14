@@ -66,7 +66,8 @@ User=papualogistik
 WorkingDirectory=/opt/papualogistik
 Environment="PLG_KUNCI=GANTI_KUNCI_API_ACAK_PANJANG"
 Environment="PLG_CORS_ORIGIN=https://kantor.papualogistik.id"
-ExecStart=/opt/papualogistik/papualogistik_server --mode cloud --host 127.0.0.1 --port 8080 --data /opt/papualogistik/data/cloud.json
+Environment="PLG_KODE_KLAIM=GANTI_KODE_BOOTSTRAP_ADMIN"
+ExecStart=/opt/papualogistik/papualogistik_server --mode cloud --host 127.0.0.1 --port 8080 --trust-proxy --data /opt/papualogistik/data/papualogistik.db
 Restart=always
 RestartSec=5
 
