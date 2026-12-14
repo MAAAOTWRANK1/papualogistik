@@ -805,7 +805,7 @@ void main() {
 
     // KEU01 boleh akses batch & ekspor CSV pembayaran, tapi DITOLAK 403 saat ubah tarif/master
     expect(await keuApi.daftarBatch(), isNotEmpty);
-    expect(await keuApi.eksporCsv(JenisLaporan.pembayaran), contains('batch_id'));
+    expect(await keuApi.eksporCsv(JenisLaporan.pembayaran), contains('dibayar'));
     await expectLater(
       keuApi.tetapkanTarif(
           biayaTetap: 3000, perKg: const {1: 2000, 2: 3500, 3: 5500}, oleh: 'KEU01'),
