@@ -11,7 +11,7 @@ pubspec.lock
 *.log
 
 # Local database & server runtime artifacts
-data/
+/data/
 server/data/
 *.db
 *.db-wal
