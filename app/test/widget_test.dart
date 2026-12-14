@@ -1,12 +1,16 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papua_core/papua_core.dart';
+import 'package:papualogistik/data/db_factory_io.dart';
 import 'package:papualogistik/data/local_store.dart';
 import 'package:papualogistik/data/sembast_enkripsi.dart';
 import 'package:papualogistik/state/app_state.dart';
 import 'package:papualogistik/ui/app.dart';
 import 'package:papualogistik/ui/kantor/laporan_pdf.dart';
 import 'package:papualogistik/ui/umum/setup_screen.dart';
+import 'package:sembast/sembast_io.dart';
 import 'package:sembast/sembast_memory.dart';
 
 Future<AppState> buatState() async {
@@ -254,5 +258,48 @@ void main() {
     expect(baca?['nama'], 'Matius Wanimbo');
     expect(baca?['hp'], '081248011201');
     await db.close();
+  });
+
+  test('Audit 6-Lens: auto-migrasi DB lama ke DB terenkripsi menjaga outbox offline',
+      () async {
+    final tmpDir = Directory.systemTemp.createTempSync('plg_mig_test_');
+    addTearDown(() => tmpDir.deleteSync(recursive: true));
+
+    // Buat DB v1.0.x polos (tanpa enkripsi) berisi pengaturan & antrean outbox
+    final legacyFile =
+        File('${tmpDir.path}${Platform.pathSeparator}papualogistik.db');
+    final legacyDb = await databaseFactoryIo.openDatabase(legacyFile.path);
+    final legacyStore = LocalStore(legacyDb);
+    await legacyStore.tulis('pengaturan', {'perangkatId': 'HP-AG01'});
+    await legacyStore.tambahOutbox(
+      'HP-AG01',
+      const CatatanSinkron('AG01-OFFLINE-1', 'transaksi', {'id': 'AG01-OFFLINE-1'}),
+    );
+    await legacyDb.close();
+    expect(legacyFile.existsSync(), isTrue);
+
+    // Buka lewat bukaDatabaseDiDirektori -> harus migrasi ke papualogistik_enc.db
+    final encDb = await bukaDatabaseDiDirektori(tmpDir.path);
+    final encStore = LocalStore(encDb);
+    final pengaturan = await encStore.bacaMap('pengaturan');
+    final outbox = await encStore.outbox('HP-AG01');
+    expect(pengaturan?['perangkatId'], 'HP-AG01');
+    expect(outbox.length, 1);
+    expect(outbox.first.id, 'AG01-OFFLINE-1');
+    await encDb.close();
+    expect(legacyFile.existsSync(), isFalse);
+  });
+
+  test('Privasi warga: daftarWarga membuat kunci keaslian & verifikasi tanpa buka data pribadi',
+      () async {
+    final s = await buatState();
+    await s.masukDenganPin(Peran.agen, 'AG01', pinDemoDefault);
+    final w = await s.daftarWarga(nama: 'Yulius Kogoya', kampungId: 'K01');
+    expect(w.komitmenPrivasi, isNotNull);
+    expect(w.komitmenPrivasi, isNotEmpty);
+
+    final bukti = await s.buatBuktiKeaslianWarga(w, 'AG01-TX-PRIV-1');
+    expect(s.cekBuktiKeaslianWarga(bukti, 'AG01-TX-PRIV-1'), isTrue);
+    expect(s.cekBuktiKeaslianWarga(bukti, 'AG01-TX-LAIN'), isFalse);
   });
 }

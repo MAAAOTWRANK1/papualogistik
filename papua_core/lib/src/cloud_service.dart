@@ -415,159 +415,165 @@ class CloudService implements CloudApi {
   }
 
   @override
-  Future<Kampung> simpanKampung(Kampung kampung, String oleh) async {
-    final id = kampung.id.trim();
-    final nama = kampung.nama.trim();
-    final distrik = kampung.distrik.trim();
-    _validasiId(id, 'kampung');
-    if (nama.length < 2 || distrik.length < 2) {
-      throw const ApiException('Nama kampung dan distrik minimal 2 karakter');
-    }
-    if (kampung.zona < 1 || kampung.zona > 3) {
-      throw const ApiException('Zona tarif harus bernilai 1, 2, atau 3');
-    }
-    final bersih =
-        Kampung(id, nama, distrik, kampung.zona, aktif: kampung.aktif);
-    final idx = state.kampung.indexWhere((k) => k.id == id);
-    final sebelumnya = idx >= 0 ? state.kampung[idx] : null;
-    final aksi = sebelumnya == null
-        ? 'TAMBAH KAMPUNG'
-        : (sebelumnya.aktif != bersih.aktif
-            ? (bersih.aktif ? 'AKTIFKAN KAMPUNG' : 'NONAKTIFKAN KAMPUNG')
-            : 'UBAH KAMPUNG');
-    if (idx >= 0) {
-      state.kampung[idx] = bersih;
-    } else {
-      state.kampung.add(bersih);
-    }
-    _log(oleh, aksi,
-        '$id ($nama, Distrik $distrik, Zona ${bersih.zona}, ${bersih.aktif ? 'aktif' : 'non-aktif'})');
-    _changed();
-    return bersih;
-  }
+  Future<Kampung> simpanKampung(Kampung kampung, String oleh) =>
+      writeLock.jalankan(() async {
+        final id = kampung.id.trim();
+        final nama = kampung.nama.trim();
+        final distrik = kampung.distrik.trim();
+        _validasiId(id, 'kampung');
+        if (nama.length < 2 || distrik.length < 2) {
+          throw const ApiException('Nama kampung dan distrik minimal 2 karakter');
+        }
+        if (kampung.zona < 1 || kampung.zona > 3) {
+          throw const ApiException('Zona tarif harus bernilai 1, 2, atau 3');
+        }
+        final bersih =
+            Kampung(id, nama, distrik, kampung.zona, aktif: kampung.aktif);
+        final idx = state.kampung.indexWhere((k) => k.id == id);
+        final sebelumnya = idx >= 0 ? state.kampung[idx] : null;
+        final aksi = sebelumnya == null
+            ? 'TAMBAH KAMPUNG'
+            : (sebelumnya.aktif != bersih.aktif
+                ? (bersih.aktif ? 'AKTIFKAN KAMPUNG' : 'NONAKTIFKAN KAMPUNG')
+                : 'UBAH KAMPUNG');
+        if (idx >= 0) {
+          state.kampung[idx] = bersih;
+        } else {
+          state.kampung.add(bersih);
+        }
+        _log(oleh, aksi,
+            '$id ($nama, Distrik $distrik, Zona ${bersih.zona}, ${bersih.aktif ? 'aktif' : 'non-aktif'})');
+        _changed();
+        return bersih;
+      });
 
   @override
-  Future<Barang> simpanBarang(Barang barang, String oleh) async {
-    final id = barang.id.trim();
-    final nama = barang.nama.trim();
-    final satuan = barang.satuan.trim();
-    _validasiId(id, 'barang');
-    if (nama.length < 2 || satuan.isEmpty) {
-      throw const ApiException('Nama dan satuan barang wajib diisi');
-    }
-    if (!barang.kgPerSatuan.isFinite || barang.kgPerSatuan <= 0) {
-      throw const ApiException('Berat kg per satuan harus lebih dari 0');
-    }
-    if (barang.harga <= 0) {
-      throw const ApiException('Harga barang harus lebih dari 0');
-    }
-    final bersih = Barang(
-      id,
-      nama,
-      satuan,
-      barang.kgPerSatuan,
-      barang.harga,
-      barang.jenis,
-      aktif: barang.aktif,
-    );
-    final idx = state.barang.indexWhere((b) => b.id == id);
-    final sebelumnya = idx >= 0 ? state.barang[idx] : null;
-    final aksi = sebelumnya == null
-        ? 'TAMBAH BARANG'
-        : (sebelumnya.aktif != bersih.aktif
-            ? (bersih.aktif ? 'AKTIFKAN BARANG' : 'NONAKTIFKAN BARANG')
-            : 'UBAH BARANG');
-    if (idx >= 0) {
-      state.barang[idx] = bersih;
-    } else {
-      state.barang.add(bersih);
-    }
-    _log(
-        oleh,
-        aksi,
-        '$id ($nama, ${bersih.jenis.name}, ${rupiah(bersih.harga)}/${bersih.satuan}, '
-        '${bersih.aktif ? 'aktif' : 'non-aktif'})');
-    _changed();
-    return bersih;
-  }
+  Future<Barang> simpanBarang(Barang barang, String oleh) =>
+      writeLock.jalankan(() async {
+        final id = barang.id.trim();
+        final nama = barang.nama.trim();
+        final satuan = barang.satuan.trim();
+        _validasiId(id, 'barang');
+        if (nama.length < 2 || satuan.isEmpty) {
+          throw const ApiException('Nama dan satuan barang wajib diisi');
+        }
+        if (!barang.kgPerSatuan.isFinite || barang.kgPerSatuan <= 0) {
+          throw const ApiException('Berat kg per satuan harus lebih dari 0');
+        }
+        if (barang.harga <= 0) {
+          throw const ApiException('Harga barang harus lebih dari 0');
+        }
+        final bersih = Barang(
+          id,
+          nama,
+          satuan,
+          barang.kgPerSatuan,
+          barang.harga,
+          barang.jenis,
+          aktif: barang.aktif,
+        );
+        final idx = state.barang.indexWhere((b) => b.id == id);
+        final sebelumnya = idx >= 0 ? state.barang[idx] : null;
+        final aksi = sebelumnya == null
+            ? 'TAMBAH BARANG'
+            : (sebelumnya.aktif != bersih.aktif
+                ? (bersih.aktif ? 'AKTIFKAN BARANG' : 'NONAKTIFKAN BARANG')
+                : 'UBAH BARANG');
+        if (idx >= 0) {
+          state.barang[idx] = bersih;
+        } else {
+          state.barang.add(bersih);
+        }
+        _log(
+            oleh,
+            aksi,
+            '$id ($nama, ${bersih.jenis.name}, ${rupiah(bersih.harga)}/${bersih.satuan}, '
+            '${bersih.aktif ? 'aktif' : 'non-aktif'})');
+        _changed();
+        return bersih;
+      });
 
   @override
-  Future<Agen> simpanAgen(Agen agen, String oleh) async {
-    final id = agen.id.trim();
-    final nama = agen.nama.trim();
-    _validasiId(id, 'agen');
-    if (nama.length < 2) {
-      throw const ApiException('Nama agen minimal 2 karakter');
-    }
-    final wilayah = agen.kampungIds.map((e) => e.trim()).toSet().toList();
-    if (wilayah.isEmpty) {
-      throw const ApiException('Agen wajib memiliki minimal 1 kampung dampingan');
-    }
-    final validKampung = state.kampung.map((k) => k.id).toSet();
-    for (final kId in wilayah) {
-      if (!validKampung.contains(kId)) {
-        throw ApiException('Kampung $kId tidak ditemukan di master kampung');
-      }
-    }
-    final bersih = Agen(id, nama, wilayah, aktif: agen.aktif);
-    final idx = state.agen.indexWhere((a) => a.id == id);
-    final sebelumnya = idx >= 0 ? state.agen[idx] : null;
-    final aksi = sebelumnya == null
-        ? 'TAMBAH AGEN'
-        : (sebelumnya.aktif != bersih.aktif
-            ? (bersih.aktif ? 'AKTIFKAN AGEN' : 'NONAKTIFKAN AGEN')
-            : 'UBAH AGEN');
-    if (idx >= 0) {
-      state.agen[idx] = bersih;
-    } else {
-      state.agen.add(bersih);
-    }
-    if (!bersih.aktif) {
-      // Cabut semua sesi aktif agen agar perangkat segera terkunci.
-      state.sesi
-          .removeWhere((_, s) => s.peran == Peran.agen && s.pemilikId == id);
-    }
-    _log(oleh, aksi,
-        '$id ($nama, wilayah: ${wilayah.join(', ')}, ${bersih.aktif ? 'aktif' : 'non-aktif'})');
-    _changed();
-    return bersih;
-  }
+  Future<Agen> simpanAgen(Agen agen, String oleh) =>
+      writeLock.jalankan(() async {
+        final id = agen.id.trim();
+        final nama = agen.nama.trim();
+        _validasiId(id, 'agen');
+        if (nama.length < 2) {
+          throw const ApiException('Nama agen minimal 2 karakter');
+        }
+        final wilayah = agen.kampungIds.map((e) => e.trim()).toSet().toList();
+        if (wilayah.isEmpty) {
+          throw const ApiException(
+              'Agen wajib memiliki minimal 1 kampung dampingan');
+        }
+        final validKampung = state.kampung.map((k) => k.id).toSet();
+        for (final kId in wilayah) {
+          if (!validKampung.contains(kId)) {
+            throw ApiException('Kampung $kId tidak ditemukan di master kampung');
+          }
+        }
+        final bersih = Agen(id, nama, wilayah, aktif: agen.aktif);
+        final idx = state.agen.indexWhere((a) => a.id == id);
+        final sebelumnya = idx >= 0 ? state.agen[idx] : null;
+        final aksi = sebelumnya == null
+            ? 'TAMBAH AGEN'
+            : (sebelumnya.aktif != bersih.aktif
+                ? (bersih.aktif ? 'AKTIFKAN AGEN' : 'NONAKTIFKAN AGEN')
+                : 'UBAH AGEN');
+        if (idx >= 0) {
+          state.agen[idx] = bersih;
+        } else {
+          state.agen.add(bersih);
+        }
+        if (!bersih.aktif) {
+          // Cabut semua sesi aktif agen agar perangkat segera terkunci.
+          state.sesi
+              .removeWhere((_, s) => s.peran == Peran.agen && s.pemilikId == id);
+        }
+        _log(oleh, aksi,
+            '$id ($nama, wilayah: ${wilayah.join(', ')}, ${bersih.aktif ? 'aktif' : 'non-aktif'})');
+        _changed();
+        return bersih;
+      });
 
   @override
-  Future<Toko> simpanToko(Toko toko, String oleh) async {
-    final id = toko.id.trim();
-    final nama = toko.nama.trim();
-    final kampungId = toko.kampungId.trim();
-    _validasiId(id, 'toko');
-    if (nama.length < 2) {
-      throw const ApiException('Nama toko minimal 2 karakter');
-    }
-    if (!state.kampung.any((k) => k.id == kampungId)) {
-      throw ApiException('Kampung $kampungId tidak ditemukan di master kampung');
-    }
-    final bersih = Toko(id, nama, kampungId, aktif: toko.aktif);
-    final idx = state.toko.indexWhere((t) => t.id == id);
-    final sebelumnya = idx >= 0 ? state.toko[idx] : null;
-    final aksi = sebelumnya == null
-        ? 'TAMBAH TOKO'
-        : (sebelumnya.aktif != bersih.aktif
-            ? (bersih.aktif ? 'AKTIFKAN TOKO' : 'NONAKTIFKAN TOKO')
-            : 'UBAH TOKO');
-    if (idx >= 0) {
-      state.toko[idx] = bersih;
-    } else {
-      state.toko.add(bersih);
-    }
-    if (!bersih.aktif) {
-      // Cabut semua sesi aktif toko agar perangkat segera terkunci.
-      state.sesi
-          .removeWhere((_, s) => s.peran == Peran.toko && s.pemilikId == id);
-    }
-    _log(oleh, aksi,
-        '$id ($nama, kampung: $kampungId, ${bersih.aktif ? 'aktif' : 'non-aktif'})');
-    _changed();
-    return bersih;
-  }
+  Future<Toko> simpanToko(Toko toko, String oleh) =>
+      writeLock.jalankan(() async {
+        final id = toko.id.trim();
+        final nama = toko.nama.trim();
+        final kampungId = toko.kampungId.trim();
+        _validasiId(id, 'toko');
+        if (nama.length < 2) {
+          throw const ApiException('Nama toko minimal 2 karakter');
+        }
+        if (!state.kampung.any((k) => k.id == kampungId)) {
+          throw ApiException(
+              'Kampung $kampungId tidak ditemukan di master kampung');
+        }
+        final bersih = Toko(id, nama, kampungId, aktif: toko.aktif);
+        final idx = state.toko.indexWhere((t) => t.id == id);
+        final sebelumnya = idx >= 0 ? state.toko[idx] : null;
+        final aksi = sebelumnya == null
+            ? 'TAMBAH TOKO'
+            : (sebelumnya.aktif != bersih.aktif
+                ? (bersih.aktif ? 'AKTIFKAN TOKO' : 'NONAKTIFKAN TOKO')
+                : 'UBAH TOKO');
+        if (idx >= 0) {
+          state.toko[idx] = bersih;
+        } else {
+          state.toko.add(bersih);
+        }
+        if (!bersih.aktif) {
+          // Cabut semua sesi aktif toko agar perangkat segera terkunci.
+          state.sesi
+              .removeWhere((_, s) => s.peran == Peran.toko && s.pemilikId == id);
+        }
+        _log(oleh, aksi,
+            '$id ($nama, kampung: $kampungId, ${bersih.aktif ? 'aktif' : 'non-aktif'})');
+        _changed();
+        return bersih;
+      });
 
   // ---------------------------------------------------------------- sinkron
 
@@ -1176,22 +1182,23 @@ class CloudService implements CloudApi {
   }
 
   @override
-  Future<void> simpanInput(InputMutu input, String oleh) async {
-    if (input.transaksiDiLuarSistem < 0 ||
-        input.biayaOperasional < 0 ||
-        input.biayaPerTransaksiAwal <= 0 ||
-        input.gudangKeluar.values.any((v) => !v.isFinite || v < 0)) {
-      throw const ApiException(
-          'Input mutu tidak valid: nilai tidak boleh negatif dan biaya awal harus > 0');
-    }
-    state.input = input;
-    _log(
-        oleh,
-        'INPUT MUTU',
-        'Gudang keluar ${input.gudangKeluar}, di luar sistem ${input.transaksiDiLuarSistem}, '
-            'biaya ${input.biayaOperasional}');
-    _changed();
-  }
+  Future<void> simpanInput(InputMutu input, String oleh) =>
+      writeLock.jalankan(() async {
+        if (input.transaksiDiLuarSistem < 0 ||
+            input.biayaOperasional < 0 ||
+            input.biayaPerTransaksiAwal <= 0 ||
+            input.gudangKeluar.values.any((v) => !v.isFinite || v < 0)) {
+          throw const ApiException(
+              'Input mutu tidak valid: nilai tidak boleh negatif dan biaya awal harus > 0');
+        }
+        state.input = input;
+        _log(
+            oleh,
+            'INPUT MUTU',
+            'Gudang keluar ${input.gudangKeluar}, di luar sistem ${input.transaksiDiLuarSistem}, '
+                'biaya ${input.biayaOperasional}');
+        _changed();
+      });
 
   @override
   Future<List<HargaAgregat>> laporanHarga() async {

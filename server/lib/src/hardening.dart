@@ -35,8 +35,21 @@ class AuthRateLimiter {
   void _pangkas(Map<String, _RekamGagal> map) {
     if (map.length < maksEntri) return;
     final sekarang = clock();
+    // 1. Hapus entri blokir yang sudah kedaluwarsa terlebih dahulu.
     map.removeWhere(
         (_, r) => r.blokirSampai != null && !sekarang.isBefore(r.blokirSampai!));
+    if (map.length < maksEntri) return;
+    // 2. Prioritaskan mengusir entri yang TIDAK sedang diblokir agar penyerang
+    //    tidak bisa membanjiri dummy ID untuk menghapus blokir aktifnya sendiri!
+    final nonBlokir = [
+      for (final e in map.entries)
+        if (e.value.blokirSampai == null) e.key,
+    ];
+    for (final k in nonBlokir) {
+      map.remove(k);
+      if (map.length < maksEntri) return;
+    }
+    // 3. Fallback terakhir bila seluruh slot penuh oleh blokir aktif.
     while (map.length >= maksEntri && map.isNotEmpty) {
       map.remove(map.keys.first);
     }
@@ -171,6 +184,28 @@ class AutoBackupManager {
       }
     }
     return terhapus;
+  }
+
+  /// Memeriksa apakah sudah ada backup untuk hari UTC ini; jika belum ada,
+  /// langsung membuat backup sekarang (penting untuk laptop yang tidak menyala 24/7).
+  Future<File?> jalankanJikaBelumBackupHariIni({String oleh = 'AutoBackup'}) async {
+    final t = clock().toUtc();
+    final prefiksHariIni = 'backup-'
+        '${t.year.toString().padLeft(4, '0')}'
+        '${t.month.toString().padLeft(2, '0')}'
+        '${t.day.toString().padLeft(2, '0')}-';
+    if (direktoriBackup.existsSync()) {
+      for (final ent in direktoriBackup.listSync()) {
+        if (ent is File) {
+          final nama = ent.uri.pathSegments.last;
+          if (nama.startsWith(prefiksHariIni) && nama.endsWith('.json')) {
+            bersihkanBackupLama();
+            return null;
+          }
+        }
+      }
+    }
+    return jalankanBackupSekarang(oleh: oleh);
   }
 
   /// Menjalankan jadwal auto-backup periodik (default setiap 24 jam).

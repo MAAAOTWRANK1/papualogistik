@@ -93,6 +93,10 @@ class AppState extends ChangeNotifier {
   /// Kunci HMAC-SHA256 per perangkat dari server untuk menandatangani paket `.plg`.
   String? _kunciEstafet;
 
+  /// Salt privasi lokal perangkat (tidak pernah dikirim ke server) untuk
+  /// membuktikan keaslian identitas warga tanpa membuka data pribadi.
+  String? _saltPrivasi;
+
   /// Batas waktu latar belakang sebelum aplikasi mengunci layar otomatis dengan PIN.
   static const durasiAutoLock = Duration(minutes: 15);
 
@@ -244,6 +248,7 @@ class AppState extends ChangeNotifier {
         tokenSesi = s['tokenSesi'] as String?;
         _pinHashLokal = s['pinHashLokal'] as String?;
         _kunciEstafet = s['kunciEstafet'] as String?;
+        _saltPrivasi = s['saltPrivasi'] as String?;
         // Selalu kunci layar saat cold-start bila perangkat sudah login ber-PIN
         // agar Auto-Lock tidak bisa dilewati dengan menutup paksa (force-close) aplikasi.
         if (siap && punyaPinLokal) {
@@ -288,7 +293,7 @@ class AppState extends ChangeNotifier {
         'tokenSesi': tokenSesi,
         'pinHashLokal': _pinHashLokal,
         'kunciEstafet': _kunciEstafet,
-        'terkunci': terkunci,
+        'saltPrivasi': _saltPrivasi,
         'sinyal': sinyal,
         'hubOtomatis': hubOtomatis,
         'offsetHari': offsetHari,
@@ -683,16 +688,51 @@ class AppState extends ChangeNotifier {
     return n;
   }
 
+  Future<String> _pastikanSaltPrivasi() async {
+    if (_saltPrivasi != null && _saltPrivasi!.isNotEmpty) return _saltPrivasi!;
+    _saltPrivasi = buatTokenSesi();
+    await _simpanPengaturan();
+    return _saltPrivasi!;
+  }
+
+  /// Membuat bukti matematis keaslian identitas warga untuk suatu transaksi
+  /// tanpa membuka KTP, nama lengkap, atau nomor HP warga.
+  Future<BuktiZkp> buatBuktiKeaslianWarga(Warga w, String konteks) async {
+    final salt = await _pastikanSaltPrivasi();
+    final rahasia = ZkpSchnorr.turunkanRahasiaIdentitas(
+      wargaId: w.id,
+      nama: w.nama,
+      hp: w.hp,
+      saltRahasia: salt,
+    );
+    return ZkpSchnorr.buatBukti(rahasiaX: rahasia, konteks: konteks);
+  }
+
+  /// Memverifikasi bukti keaslian identitas warga tanpa memerlukan data pribadi.
+  bool cekBuktiKeaslianWarga(BuktiZkp bukti, String konteks) =>
+      ZkpSchnorr.verifikasi(bukti, konteksDiharapkan: konteks);
+
   Future<Warga> daftarWarga(
       {required String nama, required String kampungId, String? hp}) async {
     final n = await _nomorUrut();
+    final id = 'W-$pemilikId-${_cap(now)}${n.toString().padLeft(3, '0')}-${_acak4()}';
+    final namaBersih = nama.trim();
+    final hpBersih = (hp == null || hp.trim().isEmpty) ? null : hp.trim();
+    final salt = await _pastikanSaltPrivasi();
+    final rahasia = ZkpSchnorr.turunkanRahasiaIdentitas(
+      wargaId: id,
+      nama: namaBersih,
+      hp: hpBersih,
+      saltRahasia: salt,
+    );
     final w = Warga(
-      id: 'W-$pemilikId-${_cap(now)}${n.toString().padLeft(3, '0')}-${_acak4()}',
-      nama: nama.trim(),
+      id: id,
+      nama: namaBersih,
       kampungId: kampungId,
-      hp: (hp == null || hp.trim().isEmpty) ? null : hp.trim(),
+      hp: hpBersih,
       agenId: pemilikId!,
       dibuat: now,
+      komitmenPrivasi: ZkpSchnorr.buatKomitmenPublik(rahasia),
     );
     await _antre(CatatanSinkron(w.id, 'warga', w.toJson()));
     return w;

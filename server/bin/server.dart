@@ -115,10 +115,15 @@ Future<void> main(List<String> args) async {
     sqliteStore.simpan(state);
 
     // Auto-backup harian ke data/backups/ dengan retensi 14 hari.
+    // Jalankan segera saat startup bila hari ini belum ada backup (aman untuk laptop non-24/7).
     final backupDir =
         Directory('${dataDir.path}${Platform.pathSeparator}backups');
     final autoBackup = AutoBackupManager(cloud, backupDir, retensiHari: 14);
-    autoBackup.bersihkanBackupLama();
+    final bakAwal = await autoBackup.jalankanJikaBelumBackupHariIni();
+    if (bakAwal != null) {
+      stdout.writeln(
+          '[${DateTime.now()}] Auto-backup harian awal tersimpan: ${bakAwal.path}');
+    }
     autoBackup.mulaiJadwal(
       onSukses: (f) => stdout.writeln(
           '[${DateTime.now()}] Auto-backup harian tersimpan: ${f.path}'),

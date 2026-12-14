@@ -49,14 +49,87 @@ class StrukScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _cekKeaslianPrivasi(BuildContext context, Warga warga) async {
+    final s = AppScope.of(context);
+    final bukti = await s.buatBuktiKeaslianWarga(warga, transaksi.id);
+    final sah = s.cekBuktiKeaslianWarga(bukti, transaksi.id);
+    final kodeRingkas = bukti.komitmenY.length > 14
+        ? '${bukti.komitmenY.substring(0, 8)}...${bukti.komitmenY.substring(bukti.komitmenY.length - 6)}'
+        : bukti.komitmenY;
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        icon: Icon(
+          sah ? Icons.verified_user_rounded : Icons.gpp_bad_rounded,
+          color: sah ? Warna.hijau : Warna.aksen,
+          size: 40,
+        ),
+        title: Text(
+          sah ? 'Identitas Warga Terbukti Asli' : 'Verifikasi Tidak Cocok',
+          textAlign: TextAlign.center,
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              sah
+                  ? 'Keaslian pemilik transaksi ini berhasil dibuktikan secara matematis '
+                      'tanpa perlu membuka KTP, nama lengkap, atau nomor HP warga.'
+                  : 'Bukti keaslian tidak cocok dengan transaksi ini.',
+              style: const TextStyle(fontSize: 13.5),
+            ),
+            const SizedBox(height: 12),
+            Kotak(
+              warna: sah ? Warna.hijauMuda : Warna.aksenMuda,
+              garis: sah ? Warna.hijau : Warna.aksen,
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('No. Transaksi: ${transaksi.id}',
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text('Kode Bukti Rahasia: #$kodeRingkas',
+                      style: const TextStyle(
+                          fontSize: 12, fontFamily: 'monospace')),
+                  const SizedBox(height: 2),
+                  Text(
+                    sah
+                        ? 'Status: Sah & Data Pribadi Tetap Rahasia'
+                        : 'Status: Tidak Valid',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: sah ? Warna.hijau : Warna.aksen,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Tutup'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final m = s.master!;
     final t = transaksi;
-    final nama = t.wargaId != null
-        ? s.warga.where((w) => w.id == t.wargaId).firstOrNull?.nama
-        : m.tokoById[t.tokoId]?.nama;
+    final wargaObj = t.wargaId != null
+        ? s.warga.where((w) => w.id == t.wargaId).firstOrNull
+        : null;
+    final nama = wargaObj != null ? wargaObj.nama : m.tokoById[t.tokoId]?.nama;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -129,6 +202,14 @@ class StrukScreen extends StatelessWidget {
           icon: const Icon(Icons.copy_rounded),
           label: const Text('Salin Teks Struk (RawBT / SMS)'),
         ),
+        if (t.jenis == JenisTransaksi.setor && wargaObj != null) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => _cekKeaslianPrivasi(context, wargaObj),
+            icon: const Icon(Icons.verified_user_outlined),
+            label: const Text('Cek Keaslian Tanpa Buka Data Pribadi'),
+          ),
+        ],
         const SizedBox(height: 10),
         TextButton(
           onPressed: () => Navigator.pop(context),

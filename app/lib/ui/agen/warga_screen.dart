@@ -73,8 +73,31 @@ class _WargaScreenState extends State<WargaScreen> {
                               style: const TextStyle(
                                   fontWeight: FontWeight.w700))),
                       title: Text(w.nama),
-                      subtitle: Text(
-                          '${m.kampungById[w.kampungId]?.nama ?? w.kampungId} · ${w.id}'),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                              '${m.kampungById[w.kampungId]?.nama ?? w.kampungId} · ${w.id}'),
+                          if (w.komitmenPrivasi != null)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 2),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.verified_user_outlined,
+                                      size: 13, color: Warna.utama),
+                                  SizedBox(width: 4),
+                                  Text('Identitas Terlindungi',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: Warna.utama,
+                                          fontWeight: FontWeight.w600)),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
                       trailing: s.belumTerkirim(w.id)
                           ? const LencanaAntre()
                           : (widget.pilih

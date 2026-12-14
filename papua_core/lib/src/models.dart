@@ -323,6 +323,10 @@ class Warga {
   final String agenId;
   final DateTime dibuat;
 
+  /// Kode komitmen privasi publik (tanpa data KTP/nama/HP) untuk verifikasi
+  /// keaslian identitas tanpa membuka data pribadi warga.
+  final String? komitmenPrivasi;
+
   const Warga({
     required this.id,
     required this.nama,
@@ -330,6 +334,7 @@ class Warga {
     required this.agenId,
     required this.dibuat,
     this.hp,
+    this.komitmenPrivasi,
   });
 
   Map<String, Object?> toJson() => {
@@ -339,6 +344,7 @@ class Warga {
         'hp': hp,
         'agenId': agenId,
         'dibuat': dibuat.toIso8601String(),
+        if (komitmenPrivasi != null) 'komitmenPrivasi': komitmenPrivasi,
       };
   factory Warga.fromJson(Map<String, Object?> j) => Warga(
         id: _reqStr(j, 'id'),
@@ -347,6 +353,7 @@ class Warga {
         hp: _optStr(j, 'hp'),
         agenId: _reqStr(j, 'agenId'),
         dibuat: _dt(j, 'dibuat'),
+        komitmenPrivasi: _optStr(j, 'komitmenPrivasi'),
       );
 }
 

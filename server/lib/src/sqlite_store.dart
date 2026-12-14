@@ -187,80 +187,105 @@ class SqliteCloudStore {
   }
 
   /// Menyimpan seluruh [CloudState] secara atomik dalam satu transaksi SQLite WAL.
+  /// Seluruh `PreparedStatement` ditutup di dalam `finally` agar bebas kebocoran handle.
   void simpan(CloudState s) {
     final j = s.toJson();
     _db.execute('BEGIN IMMEDIATE;');
     try {
       final upsertMeta =
           _db.prepare('INSERT OR REPLACE INTO kv_meta (k, v) VALUES (?, ?);');
-      for (final key in const [
-        'kampung',
-        'barang',
-        'agen',
-        'toko',
-        'tarif',
-        'input',
-        'pinHash',
-      ]) {
-        upsertMeta.execute([key, jsonEncode(j[key])]);
+      try {
+        for (final key in const [
+          'kampung',
+          'barang',
+          'agen',
+          'toko',
+          'tarif',
+          'input',
+          'pinHash',
+        ]) {
+          upsertMeta.execute([key, jsonEncode(j[key])]);
+        }
+      } finally {
+        upsertMeta.dispose();
       }
-      upsertMeta.dispose();
 
       _db.execute('DELETE FROM warga;');
       final insWarga =
           _db.prepare('INSERT INTO warga (id, json) VALUES (?, ?);');
-      for (final w in s.warga.values) {
-        insWarga.execute([w.id, jsonEncode(w.toJson())]);
+      try {
+        for (final w in s.warga.values) {
+          insWarga.execute([w.id, jsonEncode(w.toJson())]);
+        }
+      } finally {
+        insWarga.dispose();
       }
-      insWarga.dispose();
 
       _db.execute('DELETE FROM transaksi;');
       final insTx = _db.prepare(
           'INSERT INTO transaksi (id, dibuat, json) VALUES (?, ?, ?);');
-      for (final t in s.transaksi.values) {
-        insTx.execute([t.id, t.dibuat.toIso8601String(), jsonEncode(t.toJson())]);
+      try {
+        for (final t in s.transaksi.values) {
+          insTx.execute([t.id, t.dibuat.toIso8601String(), jsonEncode(t.toJson())]);
+        }
+      } finally {
+        insTx.dispose();
       }
-      insTx.dispose();
 
       _db.execute('DELETE FROM konfirmasi;');
       final insKonf =
           _db.prepare('INSERT INTO konfirmasi (id, json) VALUES (?, ?);');
-      for (final k in s.konfirmasi.values) {
-        insKonf.execute([k.kirimanId, jsonEncode(k.toJson())]);
+      try {
+        for (final k in s.konfirmasi.values) {
+          insKonf.execute([k.kirimanId, jsonEncode(k.toJson())]);
+        }
+      } finally {
+        insKonf.dispose();
       }
-      insKonf.dispose();
 
       _db.execute('DELETE FROM batch_pembayaran;');
       final insBatch =
           _db.prepare('INSERT INTO batch_pembayaran (id, json) VALUES (?, ?);');
-      for (final b in s.batch) {
-        insBatch.execute([b.id, jsonEncode(b.toJson())]);
+      try {
+        for (final b in s.batch) {
+          insBatch.execute([b.id, jsonEncode(b.toJson())]);
+        }
+      } finally {
+        insBatch.dispose();
       }
-      insBatch.dispose();
 
       _db.execute('DELETE FROM audit_log;');
       final insAudit =
           _db.prepare('INSERT INTO audit_log (json) VALUES (?);');
-      for (final a in s.audit) {
-        insAudit.execute([jsonEncode(a.toJson())]);
+      try {
+        for (final a in s.audit) {
+          insAudit.execute([jsonEncode(a.toJson())]);
+        }
+      } finally {
+        insAudit.dispose();
       }
-      insAudit.dispose();
 
       _db.execute('DELETE FROM diproses;');
       final insDiproses =
           _db.prepare('INSERT OR IGNORE INTO diproses (id) VALUES (?);');
-      for (final id in s.diproses) {
-        insDiproses.execute([id]);
+      try {
+        for (final id in s.diproses) {
+          insDiproses.execute([id]);
+        }
+      } finally {
+        insDiproses.dispose();
       }
-      insDiproses.dispose();
 
       _db.execute('DELETE FROM sesi;');
       final insSesi =
           _db.prepare('INSERT INTO sesi (token, json) VALUES (?, ?);');
-      for (final sesi in s.sesi.values) {
-        insSesi.execute([sesi.token, jsonEncode(sesi.toJson())]);
+      try {
+        for (final sesi in s.sesi.values) {
+          insSesi.execute([sesi.token, jsonEncode(sesi.toJson())]);
+        }
+      } finally {
+        insSesi.dispose();
       }
-      insSesi.dispose();
 
       _db.execute('COMMIT;');
     } catch (_) {

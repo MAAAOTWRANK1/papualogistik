@@ -730,4 +730,36 @@ void main() {
     );
     expect(hubUnauth.statusCode, 401);
   });
+
+  test('Audit 6-Lens: rate limiter lindungi lockout dari flooding & auto-backup startup',
+      () async {
+    // 1. Flooding dummy ID tidak boleh menggusur lockout aktif dari AuthRateLimiter
+    final lim = AuthRateLimiter(maksGagal: 2, maksGagalGlobal: 100, maksEntri: 4);
+    lim.catatGagal('10.0.0.1', 'AG01');
+    lim.catatGagal('10.0.0.1', 'AG01');
+    expect(lim.sisaBlokir('10.0.0.1', 'AG01'), isNotNull);
+
+    for (var i = 0; i < 20; i++) {
+      lim.catatGagal('10.0.1.$i', 'DUMMY$i');
+    }
+    expect(lim.sisaBlokir('10.0.0.1', 'AG01'), isNotNull);
+
+    // 2. AutoBackupManager.jalankanJikaBelumBackupHariIni() membuat backup 1x per hari
+    final dir = Directory.systemTemp.createTempSync('plg_autobackup_startup_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final svc = CloudService(buatStateProduksi(DateTime.now()));
+    final mgr = AutoBackupManager(svc, dir);
+    final pertama = await mgr.jalankanJikaBelumBackupHariIni();
+    expect(pertama, isNotNull);
+    expect(pertama!.existsSync(), isTrue);
+
+    final kedua = await mgr.jalankanJikaBelumBackupHariIni();
+    expect(kedua, isNull);
+    final jumlahFile = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.json'))
+        .length;
+    expect(jumlahFile, 1);
+  });
 }
