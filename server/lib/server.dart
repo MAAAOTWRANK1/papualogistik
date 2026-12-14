@@ -201,6 +201,14 @@ Middleware dasar({
             'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
           };
 
+          final securityHeaders = <String, String>{
+            ...cors,
+            'x-content-type-options': 'nosniff',
+            'x-frame-options': 'DENY',
+            'referrer-policy': 'no-referrer',
+            'cache-control': 'no-store',
+          };
+
           Response selesai(Response res, {Object? error}) {
             sw.stop();
             logger?.catatRequest(
@@ -212,7 +220,7 @@ Middleware dasar({
               ip: ip,
               error: error,
             );
-            return res.change(headers: cors);
+            return res.change(headers: securityHeaders);
           }
 
           if (req.method == 'OPTIONS') return Response.ok('', headers: cors);
@@ -299,7 +307,11 @@ Handler ruteCloud(
           : q.requestedUri.origin;
       return Response.ok(
         buatHalamanPairingHtml(url, alternatif: pairingAlternatif),
-        headers: {'content-type': 'text/html; charset=utf-8'},
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'content-security-policy':
+              "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:",
+        },
       );
     })
     ..get('/status', (Request _) async {
@@ -633,7 +645,11 @@ Handler ruteHub(
           : q.requestedUri.origin;
       return Response.ok(
         buatHalamanPairingHtml(url, alternatif: pairingAlternatif),
-        headers: {'content-type': 'text/html; charset=utf-8'},
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'content-security-policy':
+              "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:",
+        },
       );
     })
     ..get(
@@ -692,8 +708,10 @@ Handler ruteHub(
       final res = await hub.sinkron(syncReq);
       return _json(res.toJson());
     })
-    ..post('/teruskan',
-        (Request _) async => _json({'diteruskan': await hub.teruskan()}));
+    ..post('/teruskan', (Request q) async {
+      _wajibSesiHub(q, hub);
+      return _json({'diteruskan': await hub.teruskan()});
+    });
   return const Pipeline()
       .addMiddleware(dasar(
         kunci: kunci,

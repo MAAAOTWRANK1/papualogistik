@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import 'auth.dart';
+
 /// Jenis laporan CSV operasional yang dapat diekspor oleh Admin Kantor.
 enum JenisLaporan { transaksi, pembayaran, mov, audit }
 
@@ -13,13 +15,14 @@ String sanitasiSelCsv(Object? nilai) {
   if (nilai == null) return '';
   var s = '$nilai';
   if (s.isEmpty) return '';
-  final pertama = s[0];
+  final trimmed = s.trimLeft();
+  final pertama = trimmed.isEmpty ? s[0] : trimmed[0];
   final berisiko = pertama == '=' ||
       pertama == '+' ||
       pertama == '@' ||
-      pertama == '\t' ||
-      pertama == '\r' ||
-      (pertama == '-' && !_angkaNegatifMurni.hasMatch(s));
+      s[0] == '\t' ||
+      s[0] == '\r' ||
+      (pertama == '-' && !_angkaNegatifMurni.hasMatch(trimmed));
   if (berisiko) {
     s = "'$s";
   }
@@ -136,7 +139,7 @@ class BackupSnapshot {
 
   bool get checksumValid =>
       checksumSha256.isNotEmpty &&
-      hitungChecksumBackup(data) == checksumSha256.toLowerCase();
+      samaKonstan(hitungChecksumBackup(data), checksumSha256.toLowerCase());
 
   Map<String, Object?> toJson() => {
         'versiSkema': versiSkema,

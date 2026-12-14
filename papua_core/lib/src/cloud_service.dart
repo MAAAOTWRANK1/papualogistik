@@ -935,8 +935,16 @@ class CloudService implements CloudApi {
       return const _HasilProses.tolak(
           'Konfirmasi hanya boleh dikirim oleh toko tujuan');
     }
-    if (!state.toko.any((t) => t.id == req.pemilikId)) {
+    final toko = state.toko.where((t) => t.id == req.pemilikId).firstOrNull;
+    if (toko == null) {
       return const _HasilProses.tolak('Toko tidak dikenal');
+    }
+    if (!toko.aktif) {
+      return const _HasilProses.tolak('Akun toko sedang non-aktif');
+    }
+    if (k.dipindai.isAfter(clock().add(_toleransiJamMasaDepan))) {
+      return const _HasilProses.tolak(
+          'Waktu konfirmasi terlalu jauh di masa depan (periksa jam HP)');
     }
     if (!k.sesuaiStandar && k.alasan.isEmpty) {
       return const _HasilProses.tolak(
@@ -950,6 +958,9 @@ class CloudService implements CloudApi {
     }
     if (kiriman.jenis != JenisTransaksi.kirim) {
       return const _HasilProses.tolak('ID ini bukan transaksi kiriman ke toko');
+    }
+    if (kiriman.status == StatusTransaksi.dibatalkan) {
+      return const _HasilProses.tolak('Kiriman sudah dibatalkan oleh agen');
     }
     if (kiriman.tokoId != k.tokoId) {
       return const _HasilProses.tolak('Kiriman ini bukan untuk toko ini');
@@ -978,6 +989,10 @@ class CloudService implements CloudApi {
       return const _HasilProses.tolak(
           'Pembatalan hanya boleh dikirim oleh agen pencatat');
     }
+    final agen = state.agen.where((a) => a.id == req.pemilikId).firstOrNull;
+    if (agen == null || !agen.aktif) {
+      return const _HasilProses.tolak('Akun agen tidak aktif');
+    }
     final t = state.transaksi[p.transaksiId];
     if (t == null) {
       return const _HasilProses.tunda(
@@ -992,6 +1007,10 @@ class CloudService implements CloudApi {
     if (t.batchId != null) {
       return const _HasilProses.tolak(
           'Transaksi sudah masuk batch bayar, koreksi lewat keuangan');
+    }
+    if (state.konfirmasi.containsKey(t.id)) {
+      return const _HasilProses.tolak(
+          'Kiriman sudah dikonfirmasi diterima oleh toko, tidak dapat dibatalkan');
     }
     state.transaksi[t.id] = t.copyWith(status: StatusTransaksi.dibatalkan);
     _log(req.pemilikId, 'BATAL', '${t.id}: ${p.alasan}', req.perangkatId);
@@ -1009,38 +1028,40 @@ class CloudService implements CloudApi {
       state.batch.reversed.toList();
 
   @override
-  Future<BatchPembayaran> buatBatch(String oleh) async {
-    final now = clock();
-    final id = 'B-${now.year}${_dua(now.month)}${_dua(now.day)}';
-    if (state.batch.any((b) => b.id == id)) {
-      throw const ApiException(
-          'Batch hari ini sudah dibuat (satu batch per hari)');
-    }
-    final tx = state.transaksi.values
-        .where((t) =>
-            t.jenis == JenisTransaksi.setor &&
-            t.status == StatusTransaksi.valid &&
-            t.batchId == null)
-        .toList()
-      ..sort((a, b) => a.dibuat.compareTo(b.dibuat));
-    if (tx.isEmpty) {
-      throw const ApiException('Tidak ada transaksi setor yang menunggu bayar');
-    }
-    final b = BatchPembayaran(
-      id: id,
-      tanggal: now,
-      transaksiIds: tx.map((t) => t.id).toList(),
-      total: tx.fold(0, (s, t) => s + t.total),
-    );
-    for (final t in tx) {
-      state.transaksi[t.id] = t.copyWith(batchId: id);
-    }
-    state.batch.add(b);
-    _log(oleh, 'BATCH DIBUAT',
-        '$id: ${tx.length} transaksi, total ${rupiah(b.total)}');
-    _changed();
-    return b;
-  }
+  Future<BatchPembayaran> buatBatch(String oleh) =>
+      writeLock.jalankan(() async {
+        final now = clock();
+        final id = 'B-${now.year}${_dua(now.month)}${_dua(now.day)}';
+        if (state.batch.any((b) => b.id == id)) {
+          throw const ApiException(
+              'Batch hari ini sudah dibuat (satu batch per hari)');
+        }
+        final tx = state.transaksi.values
+            .where((t) =>
+                t.jenis == JenisTransaksi.setor &&
+                t.status == StatusTransaksi.valid &&
+                t.batchId == null)
+            .toList()
+          ..sort((a, b) => a.dibuat.compareTo(b.dibuat));
+        if (tx.isEmpty) {
+          throw const ApiException(
+              'Tidak ada transaksi setor yang menunggu bayar');
+        }
+        final b = BatchPembayaran(
+          id: id,
+          tanggal: now,
+          transaksiIds: tx.map((t) => t.id).toList(),
+          total: tx.fold(0, (s, t) => s + t.total),
+        );
+        for (final t in tx) {
+          state.transaksi[t.id] = t.copyWith(batchId: id);
+        }
+        state.batch.add(b);
+        _log(oleh, 'BATCH DIBUAT',
+            '$id: ${tx.length} transaksi, total ${rupiah(b.total)}');
+        _changed();
+        return b;
+      });
 
   BatchPembayaran _ganti(
       String id, BatchPembayaran Function(BatchPembayaran) f) {
@@ -1052,35 +1073,38 @@ class CloudService implements CloudApi {
   }
 
   @override
-  Future<BatchPembayaran> setujuiBatch(String id, String oleh) async {
-    final b = _ganti(id, (b) {
-      if (b.status != StatusBatch.menunggu) {
-        throw const ApiException('Batch sudah disetujui');
-      }
-      return b.copyWith(status: StatusBatch.disetujui, penyetuju: oleh);
-    });
-    _log(oleh, 'BATCH DISETUJUI', id);
-    _changed();
-    return b;
-  }
+  Future<BatchPembayaran> setujuiBatch(String id, String oleh) =>
+      writeLock.jalankan(() async {
+        final b = _ganti(id, (b) {
+          if (b.status != StatusBatch.menunggu) {
+            throw const ApiException('Batch sudah disetujui');
+          }
+          return b.copyWith(status: StatusBatch.disetujui, penyetuju: oleh);
+        });
+        _log(oleh, 'BATCH DISETUJUI', id);
+        _changed();
+        return b;
+      });
 
   @override
-  Future<BatchPembayaran> bayarBatch(String id, String oleh) async {
-    final now = clock();
-    final b = _ganti(id, (b) {
-      if (b.status != StatusBatch.disetujui) {
-        throw const ApiException('Batch harus disetujui sebelum dibayar');
-      }
-      return b.copyWith(status: StatusBatch.dibayar, dibayar: now);
-    });
-    for (final tid in b.transaksiIds) {
-      final t = state.transaksi[tid];
-      if (t != null) state.transaksi[tid] = t.copyWith(dibayar: now);
-    }
-    _log(oleh, 'BATCH DIBAYAR', '$id: ${b.transaksiIds.length} warga dibayar');
-    _changed();
-    return b;
-  }
+  Future<BatchPembayaran> bayarBatch(String id, String oleh) =>
+      writeLock.jalankan(() async {
+        final now = clock();
+        final b = _ganti(id, (b) {
+          if (b.status != StatusBatch.disetujui) {
+            throw const ApiException('Batch harus disetujui sebelum dibayar');
+          }
+          return b.copyWith(status: StatusBatch.dibayar, dibayar: now);
+        });
+        for (final tid in b.transaksiIds) {
+          final t = state.transaksi[tid];
+          if (t != null) state.transaksi[tid] = t.copyWith(dibayar: now);
+        }
+        _log(oleh, 'BATCH DIBAYAR',
+            '$id: ${b.transaksiIds.length} warga dibayar');
+        _changed();
+        return b;
+      });
 
   @override
   Future<List<Transaksi>> transaksiBatch(String id) async {
@@ -1093,34 +1117,35 @@ class CloudService implements CloudApi {
 
   @override
   Future<TarifVersi> tetapkanTarif(
-      {required int biayaTetap,
-      required Map<int, int> perKg,
-      required String oleh}) async {
-    if (biayaTetap < 0 || perKg.isEmpty || perKg.values.any((v) => v <= 0)) {
-      throw const ApiException(
-          'Tarif harus bernilai positif dan minimal memiliki 1 zona');
-    }
-    final kampungAktif = state.kampung.where((k) => k.aktif);
-    final zonaAktif = (kampungAktif.isEmpty ? state.kampung : kampungAktif)
-        .map((k) => k.zona)
-        .toSet();
-    final kurang = zonaAktif.where((z) => !perKg.containsKey(z)).toList();
-    if (kurang.isNotEmpty) {
-      throw ApiException('Tarif zona ${kurang.join(', ')} belum diisi');
-    }
-    final v = TarifVersi(
-      versi: state.tarifAktif.versi + 1,
-      berlakuMulai: clock(),
-      biayaTetap: biayaTetap,
-      perKg: perKg,
-      dibuatOleh: oleh,
-    );
-    state.tarif.add(v);
-    _log(oleh, 'TARIF BARU',
-        'Versi ${v.versi}: tetap $biayaTetap, per kg ${perKg.toString()}');
-    _changed();
-    return v;
-  }
+          {required int biayaTetap,
+          required Map<int, int> perKg,
+          required String oleh}) =>
+      writeLock.jalankan(() async {
+        if (biayaTetap < 0 || perKg.isEmpty || perKg.values.any((v) => v <= 0)) {
+          throw const ApiException(
+              'Tarif harus bernilai positif dan minimal memiliki 1 zona');
+        }
+        final kampungAktif = state.kampung.where((k) => k.aktif);
+        final zonaAktif = (kampungAktif.isEmpty ? state.kampung : kampungAktif)
+            .map((k) => k.zona)
+            .toSet();
+        final kurang = zonaAktif.where((z) => !perKg.containsKey(z)).toList();
+        if (kurang.isNotEmpty) {
+          throw ApiException('Tarif zona ${kurang.join(', ')} belum diisi');
+        }
+        final v = TarifVersi(
+          versi: state.tarifAktif.versi + 1,
+          berlakuMulai: clock(),
+          biayaTetap: biayaTetap,
+          perKg: perKg,
+          dibuatOleh: oleh,
+        );
+        state.tarif.add(v);
+        _log(oleh, 'TARIF BARU',
+            'Versi ${v.versi}: tetap $biayaTetap, per kg ${perKg.toString()}');
+        _changed();
+        return v;
+      });
 
   // ---------------------------------------------------------------- laporan
 

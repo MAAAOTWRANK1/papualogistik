@@ -714,5 +714,20 @@ void main() {
       }),
     );
     expect(blocked.statusCode, 429);
+
+    // 3. Security headers hadir pada /status dan /pairing
+    final stH = await http.get(Uri.parse('http://localhost:${srvSec.port}/status'));
+    expect(stH.headers['x-content-type-options'], 'nosniff');
+    expect(stH.headers['x-frame-options'], 'DENY');
+    final pairH =
+        await http.get(Uri.parse('http://localhost:${srvSec.port}/pairing'));
+    expect(pairH.headers['content-security-policy'], contains("default-src 'none'"));
+
+    // 4. Hub POST /teruskan tanpa sesi WAJIB ditolak 401
+    final hubUnauth = await http.post(
+      Uri.parse('http://localhost:${hubSrv.port}/teruskan'),
+      headers: {'x-api-key': 'rahasia'},
+    );
+    expect(hubUnauth.statusCode, 401);
   });
 }

@@ -625,4 +625,57 @@ void main() {
     ));
     expect(rDown.ditolak.containsKey('AG01-DOWNGRADE'), isTrue);
   });
+
+  test('Audit Putaran 2: sanitasi CSV spasi awal & cegah batal pasca konfirmasi toko',
+      () async {
+    // 1. Leading whitespace formula di CSV tetap dinetralkan
+    expect(sanitasiSelCsv('  =SUM(A1:A2)'), startsWith("'"));
+    expect(sanitasiSelCsv(' +1+1'), startsWith("'"));
+    expect(sanitasiSelCsv('-12500'), '-12500');
+
+    // 2. Agen tidak boleh membatalkan kiriman yang sudah dikonfirmasi Toko
+    final m = await cloud.master();
+    final items = [ItemTransaksi('beras', 1, 150000)];
+    final kirim = Transaksi(
+      id: 'AG01-KIRIM-LOCK',
+      jenis: JenisTransaksi.kirim,
+      agenId: 'AG01',
+      kampungId: 'K01',
+      tokoId: 'TK01',
+      items: items,
+      tarifVersi: m.tarif.versi,
+      tarif: m.tarif.hitung(items, m.barangById, m.kampungById['K01']!).total,
+      dibuat: now,
+    );
+    final rKirim = await cloud.sinkron(req([cat(kirim)]));
+    expect(rKirim.diterima, ['AG01-KIRIM-LOCK']);
+
+    final konf = Konfirmasi(
+      id: 'KF-TK01-AG01-KIRIM-LOCK',
+      kirimanId: kirim.id,
+      tokoId: 'TK01',
+      sesuaiStandar: true,
+      dipindai: now,
+    );
+    final rKonf = await cloud.sinkron(SyncRequest(
+      perangkatId: 'HP-TK01',
+      peran: Peran.toko,
+      pemilikId: 'TK01',
+      catatan: [CatatanSinkron(konf.id, 'konfirmasi', konf.toJson())],
+      waktuPerangkat: now,
+    ));
+    expect(rKonf.diterima, [konf.id]);
+
+    final batal = Pembatalan(
+      id: 'BTL-AG01-KIRIM-LOCK',
+      transaksiId: kirim.id,
+      alasan: 'Coba batalkan setelah diterima',
+      olehAgen: 'AG01',
+      dibuat: now,
+    );
+    final rBatal = await cloud.sinkron(req([
+      CatatanSinkron(batal.id, 'pembatalan', batal.toJson()),
+    ]));
+    expect(rBatal.ditolak.containsKey(batal.id), isTrue);
+  });
 }
