@@ -138,6 +138,7 @@ Future<void> main(List<String> args) async {
         corsOrigins: corsOrigins,
         rateLimiter: rateLimiter,
         logger: logger,
+        mediaStore: mediaStore,
         pairingUrl: pairingUrl,
         pairingAlternatif: daftarLan,
         trustProxy: trustProxy,

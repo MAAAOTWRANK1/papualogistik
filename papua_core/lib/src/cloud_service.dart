@@ -1684,6 +1684,9 @@ class CloudService implements CloudApi {
         _changed();
         return ringkasan;
       });
+
+  @override
+  Future<List<int>?> ambilMedia(String fotoId) async => null;
 }
 
 String _dua(int n) => n.toString().padLeft(2, '0');

@@ -309,4 +309,25 @@ class HttpCloudApi implements CloudApi {
         'snapshot': snapshot.toJson(),
         'oleh': oleh,
       })));
+
+  @override
+  Future<List<int>?> ambilMedia(String fotoId) async {
+    final bersih = fotoId.trim();
+    if (bersih.isEmpty) return null;
+    final uri = dasar.resolve('media/${Uri.encodeComponent(bersih)}');
+    final http.Response r;
+    try {
+      r = await _c.get(uri, headers: _header).timeout(batasWaktu);
+    } catch (e) {
+      throw ApiException('Tidak bisa mengunduh foto bukti ($uri): $e');
+    }
+    if (r.statusCode == 404) return null;
+    if (r.statusCode >= 400) {
+      throw ApiException(
+        'Gagal memuat foto bukti (${r.statusCode})',
+        statusCode: r.statusCode,
+      );
+    }
+    return r.bodyBytes;
+  }
 }

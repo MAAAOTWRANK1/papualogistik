@@ -291,6 +291,7 @@ Handler ruteCloud(
   void Function()? onBeforeRestore,
   AuthRateLimiter? rateLimiter,
   StructuredFileLogger? logger,
+  MediaFileStore? mediaStore,
   String serverVersion = versiServerDefault,
   String minAppVersion = minVersiAplikasiDefault,
   String? pairingUrl,
@@ -611,6 +612,23 @@ Handler ruteCloud(
         pertahankanTokenSesi: sesi.token,
       );
       return _json(ringkasan.toJson());
+    })
+    ..get('/media/<nama>', (Request q, String nama) async {
+      _wajibSesi(q, cloud, peranWajib: Peran.kantor);
+      final decoded = Uri.decodeComponent(nama);
+      final bytes = mediaStore?.bacaMedia(decoded);
+      if (bytes == null) {
+        return _json({'galat': 'Foto bukti tidak ditemukan'}, 404);
+      }
+      final contentType =
+          decoded.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      return Response.ok(
+        bytes,
+        headers: {
+          'content-type': contentType,
+          'x-content-type-options': 'nosniff',
+        },
+      );
     });
   return const Pipeline()
       .addMiddleware(dasar(

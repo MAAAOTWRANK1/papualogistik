@@ -453,4 +453,7 @@ abstract class CloudApi {
     String oleh, {
     String? pertahankanTokenSesi,
   });
+
+  /// Mengambil byte foto bukti transaksi/konfirmasi dari server (`GET /media/<fotoId>`).
+  Future<List<int>?> ambilMedia(String fotoId) async => null;
 }

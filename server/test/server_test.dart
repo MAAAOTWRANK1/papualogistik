@@ -587,6 +587,8 @@ void main() {
     expect(File('${mediaDir.path}${Platform.pathSeparator}$nama').existsSync(),
         isTrue);
     expect(media.simpanBase64('BAD', base64Encode([1, 2, 3, 4])), isNull);
+    expect(media.bacaMedia('AG01-TX-01.jpg'), isNotNull);
+    expect(media.bacaMedia('../papualogistik.db'), isNull);
 
     // 4. POST /estafet meneruskan paket .plg bertanda tangan HMAC milik AG01 lewat sesi Kantor
     final kantorApi =

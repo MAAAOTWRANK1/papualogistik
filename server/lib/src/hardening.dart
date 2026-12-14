@@ -352,4 +352,19 @@ class MediaFileStore {
       return null;
     }
   }
+
+  static final _namaFileValid = RegExp(r'^[A-Za-z0-9_-]+\.(jpg|png)$');
+
+  /// Membaca berkas foto bukti secara aman (anti path traversal) dari `data/media/`.
+  List<int>? bacaMedia(String nama) {
+    final bersih = nama.trim();
+    if (!_namaFileValid.hasMatch(bersih)) return null;
+    final file = File('${direktoriMedia.path}${Platform.pathSeparator}$bersih');
+    if (!file.existsSync()) return null;
+    try {
+      return file.readAsBytesSync();
+    } catch (_) {
+      return null;
+    }
+  }
 }
