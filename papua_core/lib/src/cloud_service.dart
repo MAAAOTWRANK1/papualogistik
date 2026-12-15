@@ -1083,10 +1083,18 @@ class CloudService implements CloudApi {
   Future<BatchPembayaran> buatBatch(String oleh) =>
       writeLock.jalankan(() async {
         final now = clock();
-        final id = 'B-${now.year}${_dua(now.month)}${_dua(now.day)}';
-        if (state.batch.any((b) => b.id == id)) {
+        final baseId = 'B-${now.year}${_dua(now.month)}${_dua(now.day)}';
+        if (state.batch.any((b) =>
+            (b.id == baseId || b.id.startsWith('$baseId-')) &&
+            b.status != StatusBatch.ditolak)) {
           throw const ApiException(
-              'Batch hari ini sudah dibuat (satu batch per hari)');
+              'Batch aktif hari ini sudah dibuat (satu batch aktif per hari)');
+        }
+        var id = baseId;
+        var revisi = 2;
+        while (state.batch.any((b) => b.id == id)) {
+          id = '$baseId-R$revisi';
+          revisi++;
         }
         final tx = state.transaksi.values
             .where((t) =>
@@ -1129,11 +1137,41 @@ class CloudService implements CloudApi {
       writeLock.jalankan(() async {
         final b = _ganti(id, (b) {
           if (b.status != StatusBatch.menunggu) {
-            throw const ApiException('Batch sudah disetujui');
+            throw const ApiException(
+                'Hanya batch berstatus menunggu yang dapat disetujui');
           }
           return b.copyWith(status: StatusBatch.disetujui, penyetuju: oleh);
         });
         _log(oleh, 'BATCH DISETUJUI', id);
+        _changed();
+        return b;
+      });
+
+  @override
+  Future<BatchPembayaran> tolakBatch(String id, String alasan, String oleh) =>
+      writeLock.jalankan(() async {
+        final ket = alasan.trim();
+        if (ket.length < 3) {
+          throw const ApiException('Alasan penolakan minimal 3 karakter');
+        }
+        final b = _ganti(id, (b) {
+          if (b.status != StatusBatch.menunggu) {
+            throw const ApiException(
+                'Hanya batch berstatus menunggu yang dapat ditolak');
+          }
+          return b.copyWith(
+            status: StatusBatch.ditolak,
+            penyetuju: oleh,
+            alasanTolak: ket,
+          );
+        });
+        for (final tid in b.transaksiIds) {
+          final t = state.transaksi[tid];
+          if (t != null && t.batchId == id) {
+            state.transaksi[tid] = t.copyWith(hapusBatchId: true);
+          }
+        }
+        _log(oleh, 'BATCH DITOLAK', '$id: $ket');
         _changed();
         return b;
       });

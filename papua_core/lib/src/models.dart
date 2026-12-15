@@ -436,6 +436,7 @@ class Transaksi {
     KoordinatGps? gps,
     String? fotoId,
     String? fotoBase64,
+    bool hapusBatchId = false,
   }) =>
       Transaksi(
         id: id,
@@ -450,7 +451,7 @@ class Transaksi {
         dibuat: dibuat,
         diterimaCloud: diterimaCloud ?? this.diterimaCloud,
         status: status ?? this.status,
-        batchId: batchId ?? this.batchId,
+        batchId: hapusBatchId ? null : (batchId ?? this.batchId),
         dibayar: dibayar ?? this.dibayar,
         gps: gps ?? this.gps,
         fotoId: fotoId ?? this.fotoId,
@@ -646,7 +647,7 @@ class Pembatalan {
       );
 }
 
-enum StatusBatch { menunggu, disetujui, dibayar }
+enum StatusBatch { menunggu, disetujui, dibayar, ditolak }
 
 class BatchPembayaran {
   final String id;
@@ -656,6 +657,7 @@ class BatchPembayaran {
   final StatusBatch status;
   final String? penyetuju;
   final DateTime? dibayar;
+  final String? alasanTolak;
 
   const BatchPembayaran({
     required this.id,
@@ -665,10 +667,15 @@ class BatchPembayaran {
     this.status = StatusBatch.menunggu,
     this.penyetuju,
     this.dibayar,
+    this.alasanTolak,
   });
 
-  BatchPembayaran copyWith(
-          {StatusBatch? status, String? penyetuju, DateTime? dibayar}) =>
+  BatchPembayaran copyWith({
+    StatusBatch? status,
+    String? penyetuju,
+    DateTime? dibayar,
+    String? alasanTolak,
+  }) =>
       BatchPembayaran(
         id: id,
         tanggal: tanggal,
@@ -677,6 +684,7 @@ class BatchPembayaran {
         status: status ?? this.status,
         penyetuju: penyetuju ?? this.penyetuju,
         dibayar: dibayar ?? this.dibayar,
+        alasanTolak: alasanTolak ?? this.alasanTolak,
       );
 
   Map<String, Object?> toJson() => {
@@ -687,6 +695,7 @@ class BatchPembayaran {
         'status': status.name,
         'penyetuju': penyetuju,
         'dibayar': dibayar?.toIso8601String(),
+        if (alasanTolak != null) 'alasanTolak': alasanTolak,
       };
   factory BatchPembayaran.fromJson(Map<String, Object?> j) => BatchPembayaran(
         id: _reqStr(j, 'id'),
@@ -699,6 +708,7 @@ class BatchPembayaran {
         status: _enum(StatusBatch.values, j['status'], 'status'),
         penyetuju: _optStr(j, 'penyetuju'),
         dibayar: _dtn(j, 'dibayar'),
+        alasanTolak: _optStr(j, 'alasanTolak'),
       );
 }
 

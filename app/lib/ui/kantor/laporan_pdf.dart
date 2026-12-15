@@ -188,6 +188,7 @@ Future<Uint8List> buatLaporanRekapPdf({
                     StatusBatch.menunggu => 'Menunggu Persetujuan',
                     StatusBatch.disetujui => 'Disetujui',
                     StatusBatch.dibayar => 'Sudah Dibayar',
+                    StatusBatch.ditolak => 'Ditolak',
                   },
                 ],
             ],

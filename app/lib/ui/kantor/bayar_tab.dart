@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:papua_core/papua_core.dart';
 
 import '../umum/widgets.dart';
@@ -77,20 +77,42 @@ class BayarTab extends StatelessWidget {
                     StatusBatch.menunggu => Icons.hourglass_top,
                     StatusBatch.disetujui => Icons.verified,
                     StatusBatch.dibayar => Icons.check_circle,
+                    StatusBatch.ditolak => Icons.cancel_rounded,
                   },
-                  color: b.status == StatusBatch.dibayar
-                      ? Warna.hijau
-                      : Warna.utama,
+                  color: switch (b.status) {
+                    StatusBatch.dibayar => Warna.hijau,
+                    StatusBatch.ditolak => Warna.aksen,
+                    _ => Warna.utama,
+                  },
                 ),
                 title: Text('${b.id} · ${rupiah(b.total)}'),
                 subtitle: Text('${b.transaksiIds.length} transaksi · ${b.status.name}'
                     '${b.penyetuju == null ? '' : ' oleh ${b.penyetuju}'}'
-                    '${b.dibayar == null ? '' : ' · ${tanggal(b.dibayar!)}'}'),
+                    '${b.dibayar == null ? '' : ' · ${tanggal(b.dibayar!)}'}'
+                    '${b.alasanTolak == null ? '' : '\nAlasan ditolak: ${b.alasanTolak}'}'),
                 children: [
-                  if (b.status != StatusBatch.dibayar)
+                  if (b.status == StatusBatch.ditolak && b.alasanTolak != null)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Warna.aksen.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Batch ditolak: ${b.alasanTolak}. Transaksi telah dilepas dan dapat masuk batch pengganti.',
+                        style: const TextStyle(
+                            fontSize: 12,
+                            color: Warna.aksen,
+                            fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  if (b.status != StatusBatch.dibayar &&
+                      b.status != StatusBatch.ditolak)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                      child: Row(children: [
+                      child: Wrap(spacing: 10, runSpacing: 8, children: [
                         if (b.status == StatusBatch.menunggu)
                           FilledButton.icon(
                             onPressed: () => aksi(
@@ -99,6 +121,26 @@ class BayarTab extends StatelessWidget {
                                 ulang),
                             icon: const Icon(Icons.verified_outlined, size: 18),
                             label: const Text('Setujui'),
+                          ),
+                        if (b.status == StatusBatch.menunggu)
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Warna.aksen,
+                              side: const BorderSide(color: Warna.aksen),
+                            ),
+                            onPressed: () async {
+                              final alasan = await _dialogAlasanTolak(
+                                  context, b.id);
+                              if (alasan == null) return;
+                              await aksi(
+                                () => api.tolakBatch(
+                                    b.id, alasan, 'Kepala keuangan'),
+                                'Batch ditolak & transaksi dilepas',
+                                ulang,
+                              );
+                            },
+                            icon: const Icon(Icons.cancel_outlined, size: 18),
+                            label: const Text('Tolak'),
                           ),
                         if (b.status == StatusBatch.disetujui)
                           FilledButton.icon(
@@ -248,7 +290,7 @@ class _KartuVerifikasiTransaksi extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (t.gps != null)
-                Chip(
+                ActionChip(
                   visualDensity: VisualDensity.compact,
                   avatar: const Icon(Icons.location_on,
                       size: 15, color: Warna.utama),
@@ -257,6 +299,8 @@ class _KartuVerifikasiTransaksi extends StatelessWidget {
                     '${t.gps!.akurasi == null ? '' : ' (±${t.gps!.akurasi!.round()}m)'}',
                     style: const TextStyle(fontSize: 11),
                   ),
+                  tooltip: 'Ketuk untuk salin tautan Google Maps',
+                  onPressed: () => salinTautanGps(context, t.gps!),
                 )
               else
                 const Chip(
@@ -382,6 +426,12 @@ Future<void> tampilkanDialogFotoBukti(
         ),
       ),
       actions: [
+        if (gps != null)
+          TextButton.icon(
+            onPressed: () => salinTautanGps(context, gps),
+            icon: const Icon(Icons.map_outlined, size: 17),
+            label: const Text('Salin Maps'),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(ctx),
           child: const Text('Tutup'),
@@ -389,4 +439,68 @@ Future<void> tampilkanDialogFotoBukti(
       ],
     ),
   );
+}
+
+/// Menyalin tautan Google Maps dari koordinat GPS ke papan klip.
+Future<void> salinTautanGps(BuildContext context, KoordinatGps gps) async {
+  final url =
+      'https://maps.google.com/?q=${gps.lat.toStringAsFixed(6)},${gps.lng.toStringAsFixed(6)}';
+  await Clipboard.setData(ClipboardData(text: url));
+  if (context.mounted) {
+    tampilkanPesan(context, 'Tautan Google Maps disalin: $url');
+  }
+}
+
+Future<String?> _dialogAlasanTolak(BuildContext context, String batchId) async {
+  final ctrl = TextEditingController();
+  String? err;
+  final hasil = await showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        title: Text('Tolak Batch $batchId'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Transaksi di dalam batch akan dilepas kembali agar dapat diperiksa atau masuk batch pengganti.',
+              style: TextStyle(fontSize: 12.5, color: Warna.redup),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: 'Alasan penolakan',
+                hintText: 'Mis. Foto bukti buram atau berat tidak cocok',
+                errorText: err,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Warna.aksen),
+            onPressed: () {
+              final alasan = ctrl.text.trim();
+              if (alasan.length < 3) {
+                setD(() => err = 'Alasan penolakan minimal 3 karakter');
+                return;
+              }
+              Navigator.pop(ctx, alasan);
+            },
+            child: const Text('Tolak Batch'),
+          ),
+        ],
+      ),
+    ),
+  );
+  ctrl.dispose();
+  return hasil;
 }

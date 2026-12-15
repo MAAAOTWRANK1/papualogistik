@@ -5,10 +5,19 @@ import '../umum/widgets.dart';
 import 'bayar_tab.dart';
 import 'kantor_home.dart';
 
+enum _FilterKiriman { semua, belumDipindai, bermasalah }
+
 /// Logistik: ketepatan kirim dari konfirmasi QR toko kampung, lengkap dengan
-/// inspeksi rincian barang, koordinat GPS, & foto bukti kirim/terima.
-class KirimTab extends StatelessWidget {
+/// filter status, inspeksi rincian barang, koordinat GPS, & foto bukti kirim/terima.
+class KirimTab extends StatefulWidget {
   const KirimTab({super.key});
+
+  @override
+  State<KirimTab> createState() => _KirimTabState();
+}
+
+class _KirimTabState extends State<KirimTab> {
+  _FilterKiriman _filter = _FilterKiriman.semua;
 
   @override
   Widget build(BuildContext context) {
@@ -20,6 +29,13 @@ class KirimTab extends StatelessWidget {
         final (list, m) = data;
         final dikonfirmasi = list.where((k) => k.konfirmasi != null).toList();
         final gagal = dikonfirmasi.where((k) => !k.memenuhiStandar).length;
+        final tampil = list.where((k) => switch (_filter) {
+              _FilterKiriman.semua => true,
+              _FilterKiriman.belumDipindai => k.konfirmasi == null,
+              _FilterKiriman.bermasalah =>
+                k.konfirmasi != null && !k.memenuhiStandar,
+            }).toList();
+
         return ListView(padding: const EdgeInsets.all(16), children: [
           Text(
               dikonfirmasi.isEmpty
@@ -30,8 +46,40 @@ class KirimTab extends StatelessWidget {
           Text(
               '${list.length} kiriman, ${dikonfirmasi.length} sudah dipindai toko, '
               '${list.length - dikonfirmasi.length} belum. Terlambat bila diterima lebih dari $batasHariKirim hari.'),
-          const Judul('Kiriman terbaru'),
-          for (final k in list.take(80))
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ChoiceChip(
+                label: Text('Semua (${list.length})'),
+                selected: _filter == _FilterKiriman.semua,
+                onSelected: (_) =>
+                    setState(() => _filter = _FilterKiriman.semua),
+              ),
+              ChoiceChip(
+                label: Text(
+                    'Belum Dipindai (${list.length - dikonfirmasi.length})'),
+                selected: _filter == _FilterKiriman.belumDipindai,
+                onSelected: (_) =>
+                    setState(() => _filter = _FilterKiriman.belumDipindai),
+              ),
+              ChoiceChip(
+                label: Text('Bermasalah ($gagal)'),
+                selected: _filter == _FilterKiriman.bermasalah,
+                onSelected: (_) =>
+                    setState(() => _filter = _FilterKiriman.bermasalah),
+              ),
+            ],
+          ),
+          const Judul('Daftar kiriman'),
+          if (tampil.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text('Tidak ada kiriman pada filter ini.',
+                  style: TextStyle(color: Warna.redup)),
+            ),
+          for (final k in tampil.take(80))
             Card(
               clipBehavior: Clip.antiAlias,
               child: ExpansionTile(
@@ -79,7 +127,7 @@ class KirimTab extends StatelessWidget {
                           runSpacing: 6,
                           children: [
                             if (k.kiriman.gps != null)
-                              Chip(
+                              ActionChip(
                                 visualDensity: VisualDensity.compact,
                                 avatar: const Icon(Icons.location_on,
                                     size: 15, color: Warna.utama),
@@ -87,9 +135,12 @@ class KirimTab extends StatelessWidget {
                                   'GPS Kirim: ${k.kiriman.gps!.lat.toStringAsFixed(5)}, ${k.kiriman.gps!.lng.toStringAsFixed(5)}',
                                   style: const TextStyle(fontSize: 11),
                                 ),
+                                tooltip: 'Salin tautan Google Maps',
+                                onPressed: () =>
+                                    salinTautanGps(context, k.kiriman.gps!),
                               ),
                             if (k.konfirmasi?.gps != null)
-                              Chip(
+                              ActionChip(
                                 visualDensity: VisualDensity.compact,
                                 avatar: const Icon(Icons.pin_drop,
                                     size: 15, color: Warna.hijau),
@@ -97,6 +148,9 @@ class KirimTab extends StatelessWidget {
                                   'GPS Terima: ${k.konfirmasi!.gps!.lat.toStringAsFixed(5)}, ${k.konfirmasi!.gps!.lng.toStringAsFixed(5)}',
                                   style: const TextStyle(fontSize: 11),
                                 ),
+                                tooltip: 'Salin tautan Google Maps',
+                                onPressed: () => salinTautanGps(
+                                    context, k.konfirmasi!.gps!),
                               ),
                             if ((k.kiriman.fotoId?.isNotEmpty ?? false) ||
                                 (k.kiriman.fotoBase64?.isNotEmpty ?? false))

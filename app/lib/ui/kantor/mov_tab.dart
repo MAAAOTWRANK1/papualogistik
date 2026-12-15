@@ -18,8 +18,12 @@ class MovTab extends StatelessWidget {
       builder: (context, data, ulang) {
         final (d, master) = data;
         final tercapai = d.mov.where((i) => i.tercapai).length;
+        final tarifZona = [
+          for (final z in (master.tarif.perKg.keys.toList()..sort()))
+            'Z$z: ${rupiah(master.tarif.perKg[z]!)}/kg',
+        ].join(' · ');
         return ListView(padding: const EdgeInsets.all(16), children: [
-          // Kartu ringkasan Kantor memakai NokenPatternHeader
+          // Kartu ringkasan operasional koperasi bermotif Noken
           NokenPatternHeader(
             borderRadius: BorderRadius.circular(radiusKartu),
             child: Padding(
@@ -27,21 +31,52 @@ class MovTab extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Ringkasan Operasional 30 Hari',
+                          style: TextStyle(
+                            color: Warna.emasMuda,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          '$tercapai/${d.mov.length} Target Sehat',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
                   Text(
-                    '$tercapai dari ${d.mov.length} indikator Kinerja tercapai',
+                    '${d.jumlahTransaksi} Transaksi Tercatat',
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 22,
+                      fontSize: 24,
                       fontWeight: FontWeight.w800,
                       height: 1.2,
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   Text(
-                    'Periode ${tanggal(d.dari)} – ${tanggal(d.sampai)} · ${d.jumlahTransaksi} transaksi tercatat',
+                    'Periode ${tanggal(d.dari)} – ${tanggal(d.sampai)} · Tarif Aktif v${master.tarif.versi}',
                     style: const TextStyle(
-                      color: Warna.emasMuda,
-                      fontSize: 13,
+                      color: Colors.white70,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -50,26 +85,73 @@ class MovTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
+          // Grid 2x2 metrik operasional real-time
           IntrinsicHeight(
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Expanded(
-                child: _Ringkas('${d.menungguBayar}', 'menunggu bayar',
-                    rupiah(d.nilaiMenungguBayar)),
+                child: _Ringkas(
+                  '${d.menungguBayar}',
+                  'Menunggu Bayar',
+                  rupiah(d.nilaiMenungguBayar),
+                  ikon: Icons.payments_outlined,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _Ringkas('${d.kirimanBelumDikonfirmasi}',
-                    'kiriman belum dikonfirmasi', null),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _Ringkas('${d.antreanHub}', 'tertahan di hub', null),
+                child: _Ringkas(
+                  '${d.kirimanBelumDikonfirmasi}',
+                  'Kiriman Berjalan',
+                  'Belum dipindai toko',
+                  ikon: Icons.local_shipping_outlined,
+                ),
               ),
             ]),
           ),
-          const Judul('Indikator Kinerja'),
+          const SizedBox(height: 10),
+          IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(
+                child: _Ringkas(
+                  '${d.antreanHub}',
+                  'Antrean Hub Distrik',
+                  d.antreanHub == 0 ? 'Semua tersalur' : 'Menunggu sinyal',
+                  ikon: Icons.hub_outlined,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _Ringkas(
+                  '${master.kampungAktif.length}',
+                  'Kampung Aktif',
+                  '${master.agenAktif.length} agen · ${master.tokoAktif.length} toko',
+                  ikon: Icons.public_rounded,
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 10),
+          // Info tarif & katalog aktif
+          Card(
+            child: ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Warna.utamaMuda,
+                foregroundColor: Warna.utama,
+                child: Icon(Icons.price_change_outlined),
+              ),
+              title: Text(
+                'Tarif Zona v${master.tarif.versi} · ${master.barangAktif.length} Komoditas Aktif',
+                style:
+                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+              ),
+              subtitle: Text(
+                'Biaya tetap ${rupiah(master.tarif.biayaTetap)} · $tarifZona',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+          const Judul('Kesehatan Layanan & Keuangan'),
           for (final i in d.mov) _KartuIndikator(i),
-          const Judul('Indikator pendukung'),
+          const Judul('Efisiensi & Adopsi Lapangan'),
           for (final i in d.pendukung) _KartuIndikator(i),
           if (bolehEditMutu) ...[
             const SizedBox(height: 12),
@@ -90,14 +172,13 @@ class MovTab extends StatelessWidget {
                 if (ok == true) ulang();
               },
               icon: const Icon(Icons.edit_note),
-              label: const Text('Isi data stock opname, buku agen, dan biaya'),
+              label: const Text('Catat Stock Opname & Biaya Bulanan'),
             ),
           ],
           const SizedBox(height: 8),
           const Text(
-            'Selisih catatan, tercatat di sistem, dan biaya per transaksi memakai input '
-            'petugas mutu, koordinator adopsi, dan keuangan. Indikator lain dihitung '
-            'langsung dari log sistem.',
+            'Selisih catatan gudang, adopsi sistem, dan biaya operasional dihitung dari input '
+            'stock opname berkala. Ketepatan kiriman dan lama bayar dihitung otomatis dari log transaksi.',
             style: TextStyle(fontSize: 12, color: Warna.redup),
           ),
         ]);
@@ -110,23 +191,32 @@ class _Ringkas extends StatelessWidget {
   final String angka;
   final String label;
   final String? sub;
-  const _Ringkas(this.angka, this.label, this.sub);
+  final IconData? ikon;
+  const _Ringkas(this.angka, this.label, this.sub, {this.ikon});
   @override
   Widget build(BuildContext context) => Card(
         margin: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(angka,
-                style: const TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    color: Warna.honai)),
+            Row(
+              children: [
+                Text(angka,
+                    style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        color: Warna.honai)),
+                const Spacer(),
+                if (ikon != null) Icon(ikon, size: 20, color: Warna.utama),
+              ],
+            ),
+            const SizedBox(height: 2),
             Text(label,
                 style:
                     const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
             if (sub != null)
-              Text(sub!, style: Theme.of(context).textTheme.bodySmall),
+              Text(sub!,
+                  style: const TextStyle(fontSize: 11.5, color: Warna.redup)),
           ]),
         ),
       );
@@ -169,22 +259,22 @@ class _KartuIndikator extends StatelessWidget {
             ),
             Lencana(
                 v == null
-                    ? 'belum ada data'
+                    ? 'Belum ada data'
                     : i.tercapai
-                        ? 'Tercapai'
-                        : 'Belum tercapai',
+                        ? 'Sehat'
+                        : 'Perlu perhatian',
                 warna: warna),
           ]),
           const SizedBox(height: 6),
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Text(v == null ? '-' : _f(v),
                 style: TextStyle(
-                    fontSize: 32, fontWeight: FontWeight.w800, color: warna)),
+                    fontSize: 30, fontWeight: FontWeight.w800, color: warna)),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                  'awal ${_f(i.baseline)} · target pilot ${_f(i.targetPilot)} · target MOV $tanda${_f(i.targetMov)}',
-                  style: const TextStyle(fontSize: 12)),
+                  'Standar koperasi $tanda${_f(i.targetMov)} · kondisi awal ${_f(i.baseline)}',
+                  style: const TextStyle(fontSize: 12, color: Warna.redup)),
             ),
           ]),
           if (maju != null) ...[

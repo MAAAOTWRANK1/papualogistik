@@ -530,6 +530,16 @@ Handler ruteCloud(
       return _json(
           (await cloud.setujuiBatch(id, _ekstrakOleh(b, sesi))).toJson());
     })
+    ..post('/batch/<id>/tolak', (Request q, String id) async {
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKeuangan);
+      final b = await _body(q);
+      return _json((await cloud.tolakBatch(
+        id,
+        _reqStr(b, 'alasan'),
+        _ekstrakOleh(b, sesi),
+      ))
+          .toJson());
+    })
     ..post('/batch/<id>/bayar', (Request q, String id) async {
       final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKeuangan);
       final b = await _body(q);

@@ -46,6 +46,7 @@ class _AuditTabState extends State<AuditTab> {
               leading: Icon(
                 switch (l.aksi) {
                   'TOLAK' ||
+                  'BATCH DITOLAK' ||
                   'LOGIN GAGAL' ||
                   'NONAKTIFKAN AGEN' ||
                   'NONAKTIFKAN TOKO' ||
@@ -64,6 +65,7 @@ class _AuditTabState extends State<AuditTab> {
                   _ => Icons.circle,
                 },
                 color: (l.aksi == 'TOLAK' ||
+                        l.aksi == 'BATCH DITOLAK' ||
                         l.aksi == 'LOGIN GAGAL' ||
                         l.aksi.startsWith('NONAKTIFKAN'))
                     ? Warna.aksen

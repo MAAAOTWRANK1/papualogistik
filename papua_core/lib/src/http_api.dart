@@ -247,6 +247,12 @@ class HttpCloudApi implements CloudApi {
           _m(await _kirim('POST', 'batch/$id/setujui', {'oleh': oleh})));
 
   @override
+  Future<BatchPembayaran> tolakBatch(
+          String id, String alasan, String oleh) async =>
+      BatchPembayaran.fromJson(_m(await _kirim(
+          'POST', 'batch/$id/tolak', {'alasan': alasan, 'oleh': oleh})));
+
+  @override
   Future<BatchPembayaran> bayarBatch(String id, String oleh) async =>
       BatchPembayaran.fromJson(
           _m(await _kirim('POST', 'batch/$id/bayar', {'oleh': oleh})));

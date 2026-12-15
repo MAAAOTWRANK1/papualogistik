@@ -733,4 +733,26 @@ void main() {
         (ctA.endsWith('AAAA') ? 'BBBB' : 'AAAA');
     expect(() => enk1.dekripsiTeks(rusak), throwsFormatException);
   });
+
+  test('Tolak Batch Pembayaran melepas transaksi & mengizinkan batch pengganti',
+      () async {
+    final now = DateTime(2026, 12, 15, 10);
+    final svc = CloudService(buatDataContoh(now), clock: () => now);
+    final b1 = await svc.buatBatch('Staf keuangan');
+    expect(b1.status, StatusBatch.menunggu);
+    expect(b1.transaksiIds, isNotEmpty);
+
+    final ditolak =
+        await svc.tolakBatch(b1.id, 'Foto bukti buram', 'Kepala keuangan');
+    expect(ditolak.status, StatusBatch.ditolak);
+    expect(ditolak.alasanTolak, 'Foto bukti buram');
+    for (final tid in b1.transaksiIds) {
+      expect(svc.state.transaksi[tid]?.batchId, isNull);
+    }
+
+    // Setelah ditolak, staf boleh membuat batch pengganti di hari yang sama
+    final b2 = await svc.buatBatch('Staf keuangan');
+    expect(b2.id, '${b1.id}-R2');
+    expect(b2.status, StatusBatch.menunggu);
+  });
 }

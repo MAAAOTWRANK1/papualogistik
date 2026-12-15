@@ -459,6 +459,7 @@ abstract class CloudApi {
   Future<List<BatchPembayaran>> daftarBatch();
   Future<BatchPembayaran> buatBatch(String oleh);
   Future<BatchPembayaran> setujuiBatch(String id, String oleh);
+  Future<BatchPembayaran> tolakBatch(String id, String alasan, String oleh);
   Future<BatchPembayaran> bayarBatch(String id, String oleh);
   Future<List<Transaksi>> transaksiBatch(String id);
   Future<List<StatusKiriman>> daftarKiriman();

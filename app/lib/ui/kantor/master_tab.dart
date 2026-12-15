@@ -8,7 +8,7 @@ import '../../state/app_state.dart';
 import '../umum/widgets.dart';
 import 'kantor_home.dart';
 
-enum _KategoriMaster { kampung, barang, agen, toko, data }
+enum _KategoriMaster { kampung, barang, agen, toko, staf, data }
 
 /// Manajemen Master Data (termasuk status aktif/non-aktif), PIN Perangkat,
 /// Ekspor Laporan CSV, serta Backup & Restore Database langsung dari layar Kantor.
@@ -98,6 +98,11 @@ class _MasterTabState extends State<MasterTab> {
                     icon: Icon(Icons.storefront_rounded),
                   ),
                   ButtonSegment(
+                    value: _KategoriMaster.staf,
+                    label: Text('Staf Kantor'),
+                    icon: Icon(Icons.admin_panel_settings_rounded),
+                  ),
+                  ButtonSegment(
                     value: _KategoriMaster.data,
                     label: Text('Ekspor & Backup'),
                     icon: Icon(Icons.cloud_download_rounded),
@@ -116,6 +121,7 @@ class _MasterTabState extends State<MasterTab> {
                 _buildAgen(context, s, m, auth, muatSemua),
               _KategoriMaster.toko =>
                 _buildToko(context, s, m, auth, muatSemua),
+              _KategoriMaster.staf => _buildStafKantor(context, s, auth, muatSemua),
               _KategoriMaster.data => _buildDataBackup(context, s, muatSemua),
             },
           ],
@@ -594,6 +600,77 @@ class _MasterTabState extends State<MasterTab> {
                     ]),
                   ],
                 ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildStafKantor(
+    BuildContext context,
+    AppState s,
+    StatusAuth auth,
+    Future<void> Function() ulang,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 10),
+          child: Text(
+            'Kelola PIN untuk 4 peran operasional kantor (Separation of Duties). '
+            'Mengganti PIN otomatis mencabut sesi perangkat lama akun terkait.',
+            style: TextStyle(fontSize: 12.5, color: Warna.redup),
+          ),
+        ),
+        for (final (peran, id, ket) in daftarAkunKantorDefault)
+          Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: Warna.utamaMuda,
+                foregroundColor: Warna.utama,
+                child: Icon(
+                  switch (peran) {
+                    Peran.keuangan => Icons.payments_rounded,
+                    Peran.logistik => Icons.local_shipping_rounded,
+                    Peran.mutu => Icons.fact_check_rounded,
+                    _ => Icons.admin_panel_settings_rounded,
+                  },
+                  size: 20,
+                ),
+              ),
+              title: Text('$id · ${peran.label}',
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(ket, style: const TextStyle(fontSize: 12)),
+                  const SizedBox(height: 4),
+                  Lencana(
+                    auth.punyaPin(peran, id) ? 'PIN Aktif' : 'PIN Belum Diatur',
+                    warna: auth.punyaPin(peran, id) ? Warna.hijau : Warna.kuning,
+                  ),
+                ],
+              ),
+              trailing: FilledButton.icon(
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (_) => AppScope(
+                      state: s,
+                      child: _DialogAturPin(
+                        peran: peran,
+                        pemilikId: id,
+                        nama: '${peran.label} ($id)',
+                      ),
+                    ),
+                  );
+                  if (ok == true) await ulang();
+                },
+                icon: const Icon(Icons.pin_rounded, size: 17),
+                label: const Text('Atur PIN'),
               ),
             ),
           ),
