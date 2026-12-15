@@ -483,11 +483,14 @@ class IkonBarang extends StatelessWidget {
     'ubi': (Icons.egg_alt_rounded, Color(0xFF7E22CE)),
     'sayur': (Icons.eco_rounded, Color(0xFF166534)),
     'buahmerah': (Icons.local_florist_rounded, Color(0xFFB91C1C)),
+    'madu': (Icons.hive_rounded, Color(0xFFB45309)),
     'beras': (Icons.rice_bowl_rounded, Color(0xFF78350F)),
     'gula': (Icons.view_in_ar_rounded, Color(0xFF0369A1)),
     'minyak': (Icons.water_drop_rounded, Color(0xFFD97706)),
     'garam': (Icons.grain_rounded, Color(0xFF475569)),
     'sabun': (Icons.soap_rounded, Color(0xFF166534)),
+    'tepung': (Icons.bakery_dining_rounded, Color(0xFF92400E)),
+    'teh': (Icons.emoji_food_beverage_rounded, Color(0xFF15803D)),
   };
 
   @override

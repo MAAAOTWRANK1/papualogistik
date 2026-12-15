@@ -462,7 +462,7 @@ Handler ruteCloud(
       return _json((await cloud.simpanKampung(k, _ekstrakOleh(b, sesi))).toJson());
     })
     ..post('/master/barang', (Request q) async {
-      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranLogistikBaca);
       final b = await _body(q);
       final brg = Barang.fromJson(_ekstrakObjekMaster(b, 'barang', null));
       return _json((await cloud.simpanBarang(brg, _ekstrakOleh(b, sesi))).toJson());
@@ -676,6 +676,59 @@ Handler ruteCloud(
           'x-content-type-options': 'nosniff',
         },
       );
+    })
+    // --- Manajemen Stok Gudang (Kartu Stok) ---
+    ..get('/stok', (Request q) async {
+      _wajibSesi(q, cloud, peranDiizinkan: _peranKantorSemua);
+      return _json(
+          (await cloud.daftarStok()).map((e) => e.toJson()).toList());
+    })
+    ..get('/stok/mutasi', (Request q) async {
+      _wajibSesi(q, cloud, peranDiizinkan: _peranKantorSemua);
+      final barangId = q.url.queryParameters['barangId'];
+      final rawBatas = int.tryParse(q.url.queryParameters['batas'] ?? '') ?? 200;
+      final batas = rawBatas.clamp(1, 500);
+      return _json(
+          (await cloud.riwayatStok(barangId: barangId, batas: batas))
+              .map((e) => e.toJson())
+              .toList());
+    })
+    ..post('/stok/mutasi', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranLogistikBaca);
+      final b = await _body(q);
+      final rawJenis = _reqStr(b, 'jenis');
+      final jenis = JenisMutasiStok.values
+          .where((e) => e.name == rawJenis)
+          .firstOrNull;
+      if (jenis == null) {
+        throw ApiException('Jenis mutasi "$rawJenis" tidak dikenal');
+      }
+      final rawQty = b['qty'];
+      if (rawQty is! num || !rawQty.isFinite) {
+        throw const FormatException('Field "qty" harus berupa angka');
+      }
+      final res = await cloud.catatMutasiStok(
+        barangId: _reqStr(b, 'barangId'),
+        jenis: jenis,
+        qty: rawQty.toDouble(),
+        keterangan: _reqStr(b, 'keterangan'),
+        oleh: _ekstrakOleh(b, sesi),
+      );
+      return _json(res.toJson());
+    })
+    ..post('/stok/minimum', (Request q) async {
+      final sesi = _wajibSesi(q, cloud, peranWajib: Peran.manajer);
+      final b = await _body(q);
+      final rawMin = b['stokMinimum'];
+      if (rawMin is! num || !rawMin.isFinite) {
+        throw const FormatException('Field "stokMinimum" harus berupa angka');
+      }
+      final res = await cloud.aturStokMinimum(
+        barangId: _reqStr(b, 'barangId'),
+        stokMinimum: rawMin.toDouble(),
+        oleh: _ekstrakOleh(b, sesi),
+      );
+      return _json(res.toJson());
     });
   return const Pipeline()
       .addMiddleware(dasar(

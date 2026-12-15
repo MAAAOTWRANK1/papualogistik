@@ -61,6 +61,11 @@ class _AuditTabState extends State<AuditTab> {
                   'MASUK PERANGKAT' => Icons.verified_user_rounded,
                   'BACKUP DATA' => Icons.backup_rounded,
                   'PULIHKAN BACKUP' => Icons.restore_rounded,
+                  'STOK MASUK' ||
+                  'STOK KELUAR' ||
+                  'STOK PENYESUAIAN' ||
+                  'BATAS STOK' =>
+                    Icons.inventory_2_rounded,
                   'SINKRON' => Icons.sync,
                   _ => Icons.circle,
                 },

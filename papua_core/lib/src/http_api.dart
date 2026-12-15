@@ -336,4 +336,51 @@ class HttpCloudApi implements CloudApi {
     }
     return r.bodyBytes;
   }
+
+  // ---------------------------------------------------------------- stok gudang
+
+  @override
+  Future<List<RingkasanStok>> daftarStok() async =>
+      _l(await _kirim('GET', 'stok'), RingkasanStok.fromJson);
+
+  @override
+  Future<List<MutasiStok>> riwayatStok({
+    String? barangId,
+    int batas = 200,
+  }) async {
+    final q = <String>[
+      if (barangId != null && barangId.trim().isNotEmpty)
+        'barangId=${Uri.encodeQueryComponent(barangId.trim())}',
+      'batas=$batas',
+    ].join('&');
+    return _l(await _kirim('GET', 'stok/mutasi?$q'), MutasiStok.fromJson);
+  }
+
+  @override
+  Future<RingkasanStok> catatMutasiStok({
+    required String barangId,
+    required JenisMutasiStok jenis,
+    required double qty,
+    required String keterangan,
+    required String oleh,
+  }) async =>
+      RingkasanStok.fromJson(_m(await _kirim('POST', 'stok/mutasi', {
+        'barangId': barangId,
+        'jenis': jenis.name,
+        'qty': qty,
+        'keterangan': keterangan,
+        'oleh': oleh,
+      })));
+
+  @override
+  Future<RingkasanStok> aturStokMinimum({
+    required String barangId,
+    required double stokMinimum,
+    required String oleh,
+  }) async =>
+      RingkasanStok.fromJson(_m(await _kirim('POST', 'stok/minimum', {
+        'barangId': barangId,
+        'stokMinimum': stokMinimum,
+        'oleh': oleh,
+      })));
 }

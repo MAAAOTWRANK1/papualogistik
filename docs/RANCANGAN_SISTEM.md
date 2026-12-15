@@ -4,7 +4,7 @@
 | Atribut | Keterangan |
 | :--- | :--- |
 | **Nama Sistem** | PapuaLogistik Digital |
-| **Versi Rilis** | `v1.3.1` (Aplikasi Android `1.3.1+6` · Server `0.4.0`) |
+| **Versi Rilis** | `v1.3.2` (Aplikasi Android `1.3.2+7` · Server `0.4.0`) |
 | **Konteks Bisnis** | Koperasi Distribusi Hasil Bumi & Kebutuhan Pokok Pegunungan Tengah Papua (2.400 warga) |
 | **Arsitektur Utama** | Hybrid *Offline-First*, *Hub Store-and-Forward*, & Estafet Berkas `.plg` |
 | **Repositori** | https://github.com/MAAAOTWRANK1/papualogistik |
@@ -98,7 +98,7 @@ flowchart LR
 | **FR-07** | Sinkron & Estafet | Sinkronisasi *idempotent* anti-duplikat via Wi-Fi/Hotspot, Hub Kecamatan, atau berkas **Estafet `.plg`** ber-HMAC. | Memastikan tidak ada pembayaran ganda maupun data hilang. |
 | **FR-08** | Batch Pembayaran | Keuangan membuat batch harian, memeriksa barang/GPS/foto bukti, lalu **Setujui**, **Tolak (dengan alasan & revisi)**, atau **Bayar**. | Memangkas waktu bayar 14 → ≤ 7 hari dengan kontrol bukti ketat. |
 | **FR-09** | Pemantauan Kiriman | Logistik memantau ketepatan kirim (filter *Semua / Belum Dipindai / Bermasalah*), foto kirim/terima, & salin Google Maps GPS. | Mengontrol SLA distribusi (≤ 3 hari) & mempercepat penanganan kendala. |
-| **FR-10** | Mutu & Audit Trail | Petugas Mutu menginput *Stock Opname* & biaya operasional, memantau Kinerja, & mencari jejak di **Audit Trail** (*append-only*). | Mengukur selisih stok fisik vs digital secara objektif. |
+| **FR-10** | Mutu, Stok & Audit | Petugas Mutu & Logistik mengelola **Kartu Stok Gudang** (saldo real-time, stok masuk/opname, & peringatan stok menipis), *Stock Opname*, & **Audit Trail**. | Mengukur selisih stok fisik vs digital & mencegah kekosongan barang pokok. |
 | **FR-11** | Master Data & Tarif | Manajer mengelola CRUD & status Aktif/Non-aktif Kampung, Barang, Agen, Toko, versi Tarif Zona, serta PIN agen/toko/4 staf kantor. | Fleksibilitas penyesuaian harga komoditas & tata kelola akun cepat. |
 | **FR-12** | Laporan & Cadangan | Ekspor CSV sesuai peran, cetak **Rekap PDF A4**, **Laporan Harga Agregat (≥ 3 warga)**, serta Backup & Restore SHA-256. | Mempercepat pertanggungjawaban pengurus & ketahanan data bisnis. |
 
@@ -148,9 +148,9 @@ flowchart LR
 | `AG01`, `AG02` | **Agen Distribusi** | Registrasi warga, setor hasil bumi, kirim pokok, foto/GPS, struk 58mm, SMS, cek keaslian, ekspor `.plg`. | Tidak bisa akses data agen lain atau endpoint kantor. |
 | `TK01`, `TK02` | **Toko Kampung** | Pindai QR kiriman, konfirmasi mutu (foto/GPS), ekspor `.plg`. | Hanya bisa konfirmasi kiriman untuk tokonya sendiri. |
 | `KEU01` | **Keuangan** | Buat, **Setujui**, **Tolak (dengan alasan)**, & tandai **Dibayar** Batch harian; cek barang/GPS/foto; ekspor CSV Keuangan; Kinerja (*read-only*). | Ditolak `403` untuk ubah tarif, master data, input mutu, audit, & backup. |
-| `LOG01` | **Logistik** | Pantau & filter kiriman, cek foto/GPS kirim-terima, impor `.plg`, ekspor CSV Transaksi, Kinerja (*read-only*). | Ditolak `403` untuk batch pembayaran, ubah tarif, master data, & audit. |
-| `MUTU01` | **Petugas Mutu** | Input *Stock Opname* & biaya bulanan, pantau Kinerja, telusuri **Audit Trail**, lihat Kiriman/Batch (*read-only*), ekspor CSV Kinerja & Audit. | Ditolak `403` untuk batch pembayaran, ubah tarif, master data, & backup. |
-| `MGR01` | **Manajer Koperasi** | Akses penuh: Kinerja, Bayar, Kirim, Audit, **Tarif Zona**, CRUD Master & **PIN seluruh perangkat/staf**, Harga Agregat, PDF A4, Backup & Restore. | Pemegang kendali tata kelola & audit penuh. |
+| `LOG01` | **Logistik** | Pantau & filter kiriman, kelola **Stok Gudang & Kartu Stok**, cek foto/GPS, impor `.plg`, ekspor CSV Transaksi, Kinerja (*read-only*). | Ditolak `403` untuk batch pembayaran, ubah tarif, master data, & audit. |
+| `MUTU01` | **Petugas Mutu** | Input *Stock Opname* & biaya bulanan, kelola **Kartu Stok**, pantau Kinerja, telusuri **Audit Trail**, ekspor CSV Kinerja & Audit. | Ditolak `403` untuk batch pembayaran, ubah tarif, master data, & backup. |
+| `MGR01` | **Manajer Koperasi** | Akses penuh: Kinerja, Bayar, Kirim, **Stok & Batas Minimum**, Audit, **Tarif Zona**, CRUD Master & **PIN staf**, Harga Agregat, PDF A4, Backup. | Pemegang kendali tata kelola & audit penuh. |
 
 ---
 
@@ -168,6 +168,7 @@ erDiagram
     WARGA ||--o{ TRANSAKSI : "setor_hasil_bumi"
     TOKO ||--o{ TRANSAKSI : "tujuan_kiriman"
     TRANSAKSI ||--o| KONFIRMASI : "diverifikasi_qr"
+    BARANG ||--o{ MUTASI_STOK : "kartu_stok"
     BATCH_BAYAR ||--o{ TRANSAKSI : "membayar"
     TARIF_VERSI ||--o{ TRANSAKSI : "mengunci_tarif"
 
@@ -185,7 +186,18 @@ erDiagram
         double kgPerSatuan
         int harga
         string jenis
+        double stokMinimum
         bool aktif
+    }
+    MUTASI_STOK {
+        string id PK
+        string barangId FK
+        string jenis
+        double qty
+        double saldoSetelah
+        string keterangan
+        string oleh
+        datetime waktu
     }
     AGEN {
         string id PK
@@ -336,6 +348,7 @@ Seluruh endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`, 
 | `POST /estafet` | `manajer`, `logistik`, `agen`, `toko` | Impor **Paket Estafet (`.plg`)** bertanda tangan HMAC-SHA256 (*strip PII*). |
 | `POST/PUT /master/{kampung,barang,agen,toko}` | `manajer` | CRUD & Aktif/Non-aktif Master Data (nonaktif langsung cabut sesi). |
 | `GET /dashboard`, `POST /input` | Kantor / `mutu`, `manajer` | Dashboard Kinerja 30 hari & input *Stock Opname* / biaya bulanan. |
+| `GET /stok`, `/stok/mutasi`, `POST /stok/mutasi`, `/stok/minimum` | Kantor / `logistik`, `mutu`, `manajer` | Saldo stok gudang real-time, kartu stok, mutasi masuk/opname, & batas minimum. |
 | `GET/POST /batch`, `/setujui`, `/tolak`, `/bayar` | `keuangan`, `manajer` | Siklus hidup batch pembayaran harian (termasuk tolak beralasan & revisi). |
 | `GET /kiriman`, `GET /audit` | RBAC Kantor | Daftar kiriman (konfirmasi QR) & **Audit Trail** (*append-only*). |
 | `POST /tarif`, `GET /harga` | `manajer` | Penetapan versi Tarif Zona baru & laporan harga agregat (≥ 3 warga). |
@@ -362,10 +375,10 @@ Seluruh endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`, 
 
 | Paket | Analisis Statis | Automated Test | Cakupan Utama |
 | :--- | :--- | :---: | :--- |
-| **`papua_core`** | `dart analyze`: **0 issues** | **25 / 25 Lulus** | Tarif zona, PBKDF2, TTL sesi, `AsyncMutex`, tolak batch & revisi, sanitasi foto/GPS, Estafet `.plg` HMAC, Schnorr NIZKP, Encrypt-then-MAC, Hub, Kinerja, CSV, ESC/POS 58mm. |
-| **`server`** | `dart analyze`: **0 issues** | **12 / 12 Lulus** | Alur HP → Hub → Cloud, RBAC 4 peran (`403`), Rate Limit `429` & anti-*eviction*, SQLite WAL & auto-migrasi, QR `/pairing`, `MediaFileStore`, `POST /estafet`, Auto-Backup & Restore SHA-256. |
+| **`papua_core`** | `dart analyze`: **0 issues** | **26 / 26 Lulus** | Tarif zona, PBKDF2, TTL sesi, `AsyncMutex`, tolak batch & revisi, **Kartu Stok gudang**, sanitasi foto/GPS, Estafet `.plg`, Schnorr NIZKP, Encrypt-then-MAC, Hub, Kinerja, CSV, ESC/POS 58mm. |
+| **`server`** | `dart analyze`: **0 issues** | **12 / 12 Lulus** | Alur HP → Hub → Cloud, RBAC 4 peran (`403` termasuk `/stok/mutasi`), Rate Limit `429` & anti-*eviction*, SQLite WAL & auto-migrasi, QR `/pairing`, `MediaFileStore`, `POST /estafet`, Auto-Backup & Restore SHA-256. |
 | **`app`** | `flutter analyze`: **0 error, 0 warning** | **11 / 11 Lulus** | Transaksi offline, konfirmasi toko, peringatan 7 hari, widget Login ID+PIN → Struk & Pratinjau SMS, Auto-Lock, Sembast terenkripsi + auto-migrasi, privasi, QR Pairing, `.plg`, & PDF. |
-| **Total** | **0 error, 0 warning** | **48 / 48 Lulus (100%)** | **Terverifikasi otomatis di GitHub Actions CI** |
+| **Total** | **0 error, 0 warning** | **49 / 49 Lulus (100%)** | **Terverifikasi otomatis di GitHub Actions CI** |
 
 - **Paket Rilis APK `v1.3.1` (`minSdk = 23`):** `23.25 MB` (`armeabi-v7a` 32-bit *low-end*), `26.79 MB` (`arm64-v8a` 64-bit), `29.04 MB` (`x86_64`).
 - **Jalur Deployment:** Mulai **Tahap Pilot** di laptop koperasi (Rp 0 biaya cloud, sekali klik `mulai_server_demo.bat`), lalu naik ke **Tahap Skala Penuh** memakai **VPS Linux + Caddy HTTPS** (server pusat) dipadukan laptop distrik sebagai **Hub Store-and-Forward** tanpa ubah kode.

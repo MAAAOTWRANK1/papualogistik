@@ -755,4 +755,78 @@ void main() {
     expect(b2.id, '${b1.id}-R2');
     expect(b2.status, StatusBatch.menunggu);
   });
+
+  test('Manajemen Stok Gudang: mutasi otomatis transaksi, batal, & stok menipis',
+      () async {
+    final now = DateTime(2026, 12, 15, 11);
+    final svc = CloudService(buatDataContoh(now), clock: () => now);
+    final awalStok = await svc.daftarStok();
+    final berasAwal =
+        awalStok.firstWhere((e) => e.barang.id == 'beras').saldo;
+    final minyak = awalStok.firstWhere((e) => e.barang.id == 'minyak');
+    expect(minyak.menipis, isTrue);
+
+    // 1. Mutasi stok masuk manual menambah saldo & tercatat di kartu stok
+    final masuk = await svc.catatMutasiStok(
+      barangId: 'beras',
+      jenis: JenisMutasiStok.masuk,
+      qty: 10,
+      keterangan: 'Kulakan supplier',
+      oleh: 'LOG01',
+    );
+    expect(masuk.saldo, berasAwal + 10);
+
+    // 2. Sinkron kiriman mengurangi saldo beras, lalu pembatalan mengembalikannya
+    final m = await svc.master();
+    const itemsKirim = [ItemTransaksi('beras', 4, 150000)];
+    final tKirim = Transaksi(
+      id: 'AG01-99001-STOK',
+      jenis: JenisTransaksi.kirim,
+      agenId: 'AG01',
+      kampungId: 'K01',
+      tokoId: 'TK01',
+      items: itemsKirim,
+      tarifVersi: m.tarif.versi,
+      tarif: m.tarif
+          .hitung(itemsKirim, m.barangById, m.kampungById['K01']!)
+          .total,
+      dibuat: now,
+    );
+    await svc.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: [CatatanSinkron(tKirim.id, 'transaksi', tKirim.toJson())],
+      waktuPerangkat: now,
+    ));
+    var berasSekarang =
+        (await svc.daftarStok()).firstWhere((e) => e.barang.id == 'beras').saldo;
+    expect(berasSekarang, berasAwal + 6);
+
+    await svc.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: [
+        CatatanSinkron(
+          'BATAL-STOK-1',
+          'pembatalan',
+          Pembatalan(
+            id: 'BATAL-STOK-1',
+            transaksiId: tKirim.id,
+            alasan: 'Salah toko',
+            olehAgen: 'AG01',
+            dibuat: now,
+          ).toJson(),
+        )
+      ],
+      waktuPerangkat: now,
+    ));
+    berasSekarang =
+        (await svc.daftarStok()).firstWhere((e) => e.barang.id == 'beras').saldo;
+    expect(berasSekarang, berasAwal + 10);
+
+    final riwayat = await svc.riwayatStok(barangId: 'beras');
+    expect(riwayat.length, greaterThanOrEqualTo(3));
+  });
 }

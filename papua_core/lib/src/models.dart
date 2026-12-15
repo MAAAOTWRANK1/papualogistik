@@ -206,9 +206,12 @@ class Barang {
   /// Status aktif untuk transaksi baru (non-aktif tetap terbaca untuk riwayat).
   final bool aktif;
 
+  /// Batas minimum saldo stok gudang (peringatan menipis bila saldo <= stokMinimum).
+  final double stokMinimum;
+
   const Barang(this.id, this.nama, this.satuan, this.kgPerSatuan, this.harga,
       this.jenis,
-      {this.aktif = true});
+      {this.aktif = true, this.stokMinimum = 0});
 
   Barang copyWith({
     String? nama,
@@ -217,6 +220,7 @@ class Barang {
     int? harga,
     JenisBarang? jenis,
     bool? aktif,
+    double? stokMinimum,
   }) =>
       Barang(
         id,
@@ -226,6 +230,7 @@ class Barang {
         harga ?? this.harga,
         jenis ?? this.jenis,
         aktif: aktif ?? this.aktif,
+        stokMinimum: stokMinimum ?? this.stokMinimum,
       );
 
   Map<String, Object?> toJson() => {
@@ -236,16 +241,23 @@ class Barang {
         'harga': harga,
         'jenis': jenis.name,
         'aktif': aktif,
+        if (stokMinimum > 0) 'stokMinimum': stokMinimum,
       };
-  factory Barang.fromJson(Map<String, Object?> j) => Barang(
-        _reqStr(j, 'id'),
-        _reqStr(j, 'nama'),
-        _reqStr(j, 'satuan'),
-        _reqDouble(j, 'kgPerSatuan'),
-        _reqInt(j, 'harga'),
-        _enum(JenisBarang.values, j['jenis'], 'jenis'),
-        aktif: _optBool(j, 'aktif'),
-      );
+  factory Barang.fromJson(Map<String, Object?> j) {
+    final minRaw = j['stokMinimum'];
+    return Barang(
+      _reqStr(j, 'id'),
+      _reqStr(j, 'nama'),
+      _reqStr(j, 'satuan'),
+      _reqDouble(j, 'kgPerSatuan'),
+      _reqInt(j, 'harga'),
+      _enum(JenisBarang.values, j['jenis'], 'jenis'),
+      aktif: _optBool(j, 'aktif'),
+      stokMinimum: (minRaw is num && minRaw.isFinite && minRaw >= 0)
+          ? minRaw.toDouble()
+          : 0,
+    );
+  }
 }
 
 class Agen {
@@ -748,4 +760,77 @@ class CatatanSinkron {
   Map<String, Object?> toJson() => {'id': id, 'tipe': tipe, 'data': data};
   factory CatatanSinkron.fromJson(Map<String, Object?> j) => CatatanSinkron(
       _reqStr(j, 'id'), _reqStr(j, 'tipe'), _asMap(j['data'], 'data'));
+}
+
+/// Jenis mutasi kartu stok gudang koperasi.
+enum JenisMutasiStok { masuk, keluar, penyesuaian }
+
+/// Satu entri kartu stok (pergerakan barang di gudang koperasi).
+class MutasiStok {
+  final String id;
+  final String barangId;
+  final JenisMutasiStok jenis;
+  final double qty;
+  final double saldoSetelah;
+  final String keterangan;
+  final String oleh;
+  final DateTime waktu;
+  final String? referensiId;
+
+  const MutasiStok({
+    required this.id,
+    required this.barangId,
+    required this.jenis,
+    required this.qty,
+    required this.saldoSetelah,
+    required this.keterangan,
+    required this.oleh,
+    required this.waktu,
+    this.referensiId,
+  });
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'barangId': barangId,
+        'jenis': jenis.name,
+        'qty': qty,
+        'saldoSetelah': saldoSetelah,
+        'keterangan': keterangan,
+        'oleh': oleh,
+        'waktu': waktu.toIso8601String(),
+        if (referensiId != null) 'referensiId': referensiId,
+      };
+
+  factory MutasiStok.fromJson(Map<String, Object?> j) => MutasiStok(
+        id: _reqStr(j, 'id'),
+        barangId: _reqStr(j, 'barangId'),
+        jenis: _enum(JenisMutasiStok.values, j['jenis'], 'jenis'),
+        qty: _reqDouble(j, 'qty'),
+        saldoSetelah: _reqDouble(j, 'saldoSetelah'),
+        keterangan: _reqStr(j, 'keterangan'),
+        oleh: _reqStr(j, 'oleh'),
+        waktu: _dt(j, 'waktu'),
+        referensiId: _optStr(j, 'referensiId'),
+      );
+}
+
+/// Ringkasan saldo stok gudang terkini per barang.
+class RingkasanStok {
+  final Barang barang;
+  final double saldo;
+
+  const RingkasanStok({required this.barang, required this.saldo});
+
+  bool get habis => saldo <= 0;
+  bool get menipis => barang.stokMinimum > 0 && saldo <= barang.stokMinimum;
+
+  Map<String, Object?> toJson() => {
+        'barang': barang.toJson(),
+        'saldo': saldo,
+      };
+
+  factory RingkasanStok.fromJson(Map<String, Object?> j) => RingkasanStok(
+        barang: Barang.fromJson(_asMap(j['barang'], 'barang')),
+        saldo: _reqDouble(j, 'saldo'),
+      );
 }

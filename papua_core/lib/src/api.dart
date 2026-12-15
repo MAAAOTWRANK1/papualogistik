@@ -481,4 +481,20 @@ abstract class CloudApi {
 
   /// Mengambil byte foto bukti transaksi/konfirmasi dari server (`GET /media/<fotoId>`).
   Future<List<int>?> ambilMedia(String fotoId) async => null;
+
+  // --- Manajemen Stok Gudang (Kartu Stok) ---
+  Future<List<RingkasanStok>> daftarStok();
+  Future<List<MutasiStok>> riwayatStok({String? barangId, int batas = 200});
+  Future<RingkasanStok> catatMutasiStok({
+    required String barangId,
+    required JenisMutasiStok jenis,
+    required double qty,
+    required String keterangan,
+    required String oleh,
+  });
+  Future<RingkasanStok> aturStokMinimum({
+    required String barangId,
+    required double stokMinimum,
+    required String oleh,
+  });
 }

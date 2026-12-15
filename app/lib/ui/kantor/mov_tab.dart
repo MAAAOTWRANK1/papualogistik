@@ -12,11 +12,15 @@ class MovTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    return Pemuat<(Dashboard, MasterData)>(
-      muat: () async =>
-          (await s.cloudApi.dashboard(), await s.cloudApi.master()),
+    return Pemuat<(Dashboard, MasterData, List<RingkasanStok>)>(
+      muat: () async => (
+        await s.cloudApi.dashboard(),
+        await s.cloudApi.master(),
+        await s.cloudApi.daftarStok(),
+      ),
       builder: (context, data, ulang) {
-        final (d, master) = data;
+        final (d, master, stokList) = data;
+        final menipis = stokList.where((e) => e.menipis || e.habis).toList();
         final tercapai = d.mov.where((i) => i.tercapai).length;
         final tarifZona = [
           for (final z in (master.tarif.perKg.keys.toList()..sort()))
@@ -149,6 +153,33 @@ class MovTab extends StatelessWidget {
               ),
             ),
           ),
+          if (menipis.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Card(
+              color: Warna.aksenMuda,
+              child: ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Warna.aksen,
+                  foregroundColor: Colors.white,
+                  child: Icon(Icons.warning_amber_rounded, size: 20),
+                ),
+                title: Text(
+                  '${menipis.length} Komoditas Stok Menipis / Habis',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                      color: Warna.aksen),
+                ),
+                subtitle: Text(
+                  menipis
+                      .map((e) =>
+                          '${e.barang.nama} (${angka(e.saldo)} ${e.barang.satuan})')
+                      .join(' · '),
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
+          ],
           const Judul('Kesehatan Layanan & Keuangan'),
           for (final i in d.mov) _KartuIndikator(i),
           const Judul('Efisiensi & Adopsi Lapangan'),

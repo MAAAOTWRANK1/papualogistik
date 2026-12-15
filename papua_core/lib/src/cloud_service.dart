@@ -32,6 +32,12 @@ class CloudState {
   /// Sesi perangkat aktif (kunci: token sesi 256-bit).
   final Map<String, SesiPerangkat> sesi;
 
+  /// Saldo stok gudang terkini per `barangId`.
+  final Map<String, double> stok;
+
+  /// Riwayat kartu stok gudang (terurut kronologis).
+  final List<MutasiStok> mutasiStok;
+
   CloudState({
     required this.kampung,
     required this.barang,
@@ -47,6 +53,8 @@ class CloudState {
     Set<String>? diproses,
     Map<String, String>? pinHash,
     Map<String, SesiPerangkat>? sesi,
+    Map<String, double>? stok,
+    List<MutasiStok>? mutasiStok,
   })  : warga = warga ?? {},
         transaksi = transaksi ?? {},
         konfirmasi = konfirmasi ?? {},
@@ -54,7 +62,9 @@ class CloudState {
         audit = audit ?? [],
         diproses = diproses ?? {},
         pinHash = pinHash ?? {},
-        sesi = sesi ?? {};
+        sesi = sesi ?? {},
+        stok = stok ?? {},
+        mutasiStok = mutasiStok ?? [];
 
   TarifVersi get tarifAktif => tarif.last;
 
@@ -71,8 +81,10 @@ class CloudState {
         'audit': audit.map((e) => e.toJson()).toList(),
         'diproses': diproses.toList(),
         'input': input.toJson(),
-        'pinHash': pinHash,
+        'pinHash': Map<String, String>.of(pinHash),
         'sesi': sesi.values.map((e) => e.toJson()).toList(),
+        'stok': Map<String, double>.of(stok),
+        'mutasiStok': mutasiStok.map((e) => e.toJson()).toList(),
       };
 
   factory CloudState.fromJson(Map<String, Object?> j) {
@@ -84,6 +96,14 @@ class CloudState {
     if (rawPin is Map) {
       for (final e in rawPin.entries) {
         if (e.value is String) pinMap['${e.key}'] = e.value as String;
+      }
+    }
+    final rawStok = j['stok'];
+    final stokMap = <String, double>{};
+    if (rawStok is Map) {
+      for (final e in rawStok.entries) {
+        final v = e.value;
+        if (v is num && v.isFinite) stokMap['${e.key}'] = v.toDouble();
       }
     }
     return CloudState(
@@ -107,6 +127,8 @@ class CloudState {
       sesi: {
         for (final s in l('sesi').map(SesiPerangkat.fromJson)) s.token: s
       },
+      stok: stokMap,
+      mutasiStok: l('mutasiStok').map(MutasiStok.fromJson).toList(),
     );
   }
 }
@@ -966,6 +988,7 @@ class CloudService implements CloudApi {
     }
     final bersih = t.sanitasiMasukCloud(now, fotoTersimpan: fotoTersimpan);
     state.transaksi[bersih.id] = bersih;
+    _terapkanStokTransaksi(bersih, balik: false, oleh: req.pemilikId);
     _log(
       req.pemilikId,
       'TRANSAKSI',
@@ -1065,6 +1088,7 @@ class CloudService implements CloudApi {
           'Kiriman sudah dikonfirmasi diterima oleh toko, tidak dapat dibatalkan');
     }
     state.transaksi[t.id] = t.copyWith(status: StatusTransaksi.dibatalkan);
+    _terapkanStokTransaksi(t, balik: true, oleh: req.pemilikId);
     _log(req.pemilikId, 'BATAL', '${t.id}: ${p.alasan}', req.perangkatId);
     return const _HasilProses.terima();
   }
@@ -1771,6 +1795,159 @@ class CloudService implements CloudApi {
 
   @override
   Future<List<int>?> ambilMedia(String fotoId) async => null;
+
+  void _catatMutasiInternal({
+    required String barangId,
+    required JenisMutasiStok jenis,
+    required double qty,
+    required double saldoBaru,
+    required String keterangan,
+    required String oleh,
+    String? referensiId,
+  }) {
+    final now = clock();
+    state.mutasiStok.add(MutasiStok(
+      id: 'STK-${now.microsecondsSinceEpoch}-${state.mutasiStok.length + 1}',
+      barangId: barangId,
+      jenis: jenis,
+      qty: qty,
+      saldoSetelah: saldoBaru,
+      keterangan: keterangan,
+      oleh: oleh,
+      waktu: now,
+      referensiId: referensiId,
+    ));
+    if (state.mutasiStok.length > 1000) {
+      state.mutasiStok.removeRange(0, state.mutasiStok.length - 1000);
+    }
+  }
+
+  void _terapkanStokTransaksi(
+    Transaksi t, {
+    required bool balik,
+    required String oleh,
+  }) {
+    final isMasuk =
+        (t.jenis == JenisTransaksi.setor && !balik) ||
+        (t.jenis == JenisTransaksi.kirim && balik);
+    for (final item in t.items) {
+      final lama = state.stok[item.barangId] ?? 0;
+      final baru = isMasuk ? (lama + item.qty) : (lama - item.qty);
+      state.stok[item.barangId] = baru;
+      _catatMutasiInternal(
+        barangId: item.barangId,
+        jenis: isMasuk ? JenisMutasiStok.masuk : JenisMutasiStok.keluar,
+        qty: item.qty,
+        saldoBaru: baru,
+        keterangan: balik
+            ? 'Pembatalan ${t.jenis.name} ${t.id}'
+            : (t.jenis == JenisTransaksi.setor
+                ? 'Setor warga (${t.id})'
+                : 'Kiriman ke toko (${t.id})'),
+        oleh: oleh,
+        referensiId: t.id,
+      );
+    }
+  }
+
+  @override
+  Future<List<RingkasanStok>> daftarStok() async => [
+        for (final b in state.barang)
+          RingkasanStok(barang: b, saldo: state.stok[b.id] ?? 0),
+      ];
+
+  @override
+  Future<List<MutasiStok>> riwayatStok({
+    String? barangId,
+    int batas = 200,
+  }) async {
+    final filter = barangId?.trim();
+    final cocok = state.mutasiStok.reversed.where(
+      (m) => filter == null || filter.isEmpty || m.barangId == filter,
+    );
+    return cocok.take(batas).toList();
+  }
+
+  @override
+  Future<RingkasanStok> catatMutasiStok({
+    required String barangId,
+    required JenisMutasiStok jenis,
+    required double qty,
+    required String keterangan,
+    required String oleh,
+  }) =>
+      writeLock.jalankan(() async {
+        final idx = state.barang.indexWhere((b) => b.id == barangId);
+        if (idx < 0) {
+          throw ApiException('Barang $barangId tidak ditemukan',
+              statusCode: 404);
+        }
+        if (!qty.isFinite ||
+            (jenis == JenisMutasiStok.penyesuaian ? qty < 0 : qty <= 0) ||
+            qty > 1000000) {
+          throw const ApiException('Jumlah mutasi stok tidak valid');
+        }
+        final ket = keterangan.trim();
+        if (ket.length < 3) {
+          throw const ApiException('Keterangan mutasi stok minimal 3 karakter');
+        }
+        final lama = state.stok[barangId] ?? 0;
+        final baru = switch (jenis) {
+          JenisMutasiStok.masuk => lama + qty,
+          JenisMutasiStok.keluar => lama - qty,
+          JenisMutasiStok.penyesuaian => qty,
+        };
+        if (baru < 0 && jenis == JenisMutasiStok.keluar) {
+          throw ApiException(
+            'Saldo stok ${state.barang[idx].nama} tidak mencukupi (tersedia: $lama)',
+          );
+        }
+        state.stok[barangId] = baru;
+        _catatMutasiInternal(
+          barangId: barangId,
+          jenis: jenis,
+          qty: qty,
+          saldoBaru: baru,
+          keterangan: ket,
+          oleh: oleh,
+        );
+        _log(
+          oleh,
+          'STOK ${jenis.name.toUpperCase()}',
+          '${state.barang[idx].nama}: ${jenis == JenisMutasiStok.penyesuaian ? 'disesuaikan menjadi $baru' : '$qty'} (saldo: $baru)',
+        );
+        _changed();
+        return RingkasanStok(barang: state.barang[idx], saldo: baru);
+      });
+
+  @override
+  Future<RingkasanStok> aturStokMinimum({
+    required String barangId,
+    required double stokMinimum,
+    required String oleh,
+  }) =>
+      writeLock.jalankan(() async {
+        final idx = state.barang.indexWhere((b) => b.id == barangId);
+        if (idx < 0) {
+          throw ApiException('Barang $barangId tidak ditemukan',
+              statusCode: 404);
+        }
+        if (!stokMinimum.isFinite || stokMinimum < 0 || stokMinimum > 1000000) {
+          throw const ApiException('Batas stok minimum tidak valid');
+        }
+        final diperbarui = state.barang[idx].copyWith(stokMinimum: stokMinimum);
+        state.barang[idx] = diperbarui;
+        _log(
+          oleh,
+          'BATAS STOK',
+          '${diperbarui.nama}: batas minimum $stokMinimum ${diperbarui.satuan}',
+        );
+        _changed();
+        return RingkasanStok(
+          barang: diperbarui,
+          saldo: state.stok[barangId] ?? 0,
+        );
+      });
 }
 
 String _dua(int n) => n.toString().padLeft(2, '0');

@@ -835,5 +835,25 @@ void main() {
     final vBaru = await mgrApi.tetapkanTarif(
         biayaTetap: 2500, perKg: const {1: 1500, 2: 3000, 3: 5000}, oleh: 'MGR01');
     expect(vBaru.biayaTetap, 2500);
+
+    // LOG01 boleh catat stok masuk, tapi KEU01 ditolak 403 saat catat mutasi stok
+    final sBeras = await logApi.catatMutasiStok(
+      barangId: 'beras',
+      jenis: JenisMutasiStok.masuk,
+      qty: 5,
+      keterangan: 'Restok gudang',
+      oleh: 'LOG01',
+    );
+    expect(sBeras.saldo, greaterThan(0));
+    await expectLater(
+      keuApi.catatMutasiStok(
+        barangId: 'beras',
+        jenis: JenisMutasiStok.masuk,
+        qty: 5,
+        keterangan: 'Tidak sah',
+        oleh: 'KEU01',
+      ),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
   });
 }

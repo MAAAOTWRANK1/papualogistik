@@ -154,6 +154,8 @@ class SqliteCloudStore {
       'tarif': meta['tarif'] ?? const [],
       'input': meta['input'] ?? const {},
       'pinHash': meta['pinHash'] ?? const {},
+      'stok': meta['stok'] ?? const {},
+      'mutasiStok': meta['mutasiStok'] ?? const [],
       'warga': [
         for (final r in _db.select('SELECT json FROM warga;'))
           jsonDecode(r['json'] as String),
@@ -203,6 +205,8 @@ class SqliteCloudStore {
           'tarif',
           'input',
           'pinHash',
+          'stok',
+          'mutasiStok',
         ]) {
           upsertMeta.execute([key, jsonEncode(j[key])]);
         }

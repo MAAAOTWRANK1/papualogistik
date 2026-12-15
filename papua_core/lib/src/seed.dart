@@ -12,31 +12,37 @@ const kampungContoh = [
   Kampung('K04', 'Kayo', 'Bokondini', 2),
   Kampung('K05', 'Kelila', 'Kelila', 1),
   Kampung('K06', 'Wodo', 'Kelila', 2),
+  Kampung('K07', 'Pugima', 'Kurima', 2),
+  Kampung('K08', 'Mulia', 'Kelila', 3),
 ];
 
 const barangContoh = [
-  Barang('kopi', 'Kopi biji', 'kg', 1, 55000, JenisBarang.setor),
-  Barang('kakao', 'Kakao kering', 'kg', 1, 30000, JenisBarang.setor),
-  Barang('ubi', 'Ubi jalar', 'kg', 1, 8000, JenisBarang.setor),
-  Barang('sayur', 'Sayur', 'ikat', 0.5, 10000, JenisBarang.setor),
-  Barang('buahmerah', 'Buah merah', 'buah', 2, 40000, JenisBarang.setor),
-  Barang('beras', 'Beras', 'karung 10 kg', 10, 150000, JenisBarang.pokok),
-  Barang('gula', 'Gula pasir', 'kg', 1, 20000, JenisBarang.pokok),
-  Barang('minyak', 'Minyak goreng', 'liter', 0.9, 22000, JenisBarang.pokok),
-  Barang('garam', 'Garam', 'bungkus', 0.5, 6000, JenisBarang.pokok),
-  Barang('sabun', 'Sabun', 'batang', 0.1, 5000, JenisBarang.pokok),
+  Barang('kopi', 'Kopi biji', 'kg', 1, 55000, JenisBarang.setor, stokMinimum: 25),
+  Barang('kakao', 'Kakao kering', 'kg', 1, 30000, JenisBarang.setor, stokMinimum: 20),
+  Barang('ubi', 'Ubi jalar', 'kg', 1, 8000, JenisBarang.setor, stokMinimum: 30),
+  Barang('sayur', 'Sayur', 'ikat', 0.5, 10000, JenisBarang.setor, stokMinimum: 15),
+  Barang('buahmerah', 'Buah merah', 'buah', 2, 40000, JenisBarang.setor, stokMinimum: 10),
+  Barang('madu', 'Madu hutan', 'botol', 0.7, 85000, JenisBarang.setor, stokMinimum: 8),
+  Barang('beras', 'Beras', 'karung 10 kg', 10, 150000, JenisBarang.pokok, stokMinimum: 12),
+  Barang('gula', 'Gula pasir', 'kg', 1, 20000, JenisBarang.pokok, stokMinimum: 20),
+  Barang('minyak', 'Minyak goreng', 'liter', 0.9, 22000, JenisBarang.pokok, stokMinimum: 15),
+  Barang('garam', 'Garam', 'bungkus', 0.5, 6000, JenisBarang.pokok, stokMinimum: 25),
+  Barang('sabun', 'Sabun', 'batang', 0.1, 5000, JenisBarang.pokok, stokMinimum: 30),
+  Barang('tepung', 'Tepung terigu', 'kg', 1, 16000, JenisBarang.pokok, stokMinimum: 15),
+  Barang('teh', 'Teh celup', 'kotak', 0.2, 12000, JenisBarang.pokok, stokMinimum: 12),
 ];
 
 const agenContoh = [
-  Agen('AG01', 'Yosep Wenda', ['K01', 'K02']),
+  Agen('AG01', 'Yosep Wenda', ['K01', 'K02', 'K07']),
   Agen('AG02', 'Maria Kogoya', ['K03', 'K04']),
-  Agen('AG03', 'Natan Tabuni', ['K05', 'K06']),
+  Agen('AG03', 'Natan Tabuni', ['K05', 'K06', 'K08']),
 ];
 
 const tokoContoh = [
   Toko('TK01', 'Toko Kurima Jaya', 'K01'),
   Toko('TK02', 'Kios Kayo', 'K04'),
   Toko('TK03', 'Toko Wodo Sejahtera', 'K06'),
+  Toko('TK04', 'Kios Mulia Indah', 'K08'),
 ];
 
 /// State awal bersih untuk operasional produksi (tanpa warga fiktif,
@@ -74,8 +80,12 @@ const _namaDepan = [
   'Agus', 'Yohana', 'Markus', 'Rut', 'Petrus', 'Selina', 'Daniel', 'Ester',
   'Lukas', 'Debora', 'Simon', 'Naomi', 'Paulus', 'Lea', 'Yakob', 'Sara',
   'Elias', 'Mina', 'Otto', 'Hana', 'Filipus', 'Rahel', 'Matius', 'Dina',
+  'Yulius', 'Martha', 'Beni', 'Ribka', 'Kaleb', 'Elisabet',
 ];
-const _namaMarga = ['Wenda', 'Kogoya', 'Tabuni', 'Wanimbo', 'Yikwa', 'Murib'];
+const _namaMarga = [
+  'Wenda', 'Kogoya', 'Tabuni', 'Wanimbo', 'Yikwa', 'Murib',
+  'Gombo', 'Magayang', 'Kossay', 'Hisage', 'Elopere', 'Wetipo',
+];
 
 /// Generator acak deterministik (LCG) supaya data contoh selalu sama.
 class _Acak {
@@ -121,20 +131,21 @@ CloudState buatDataContoh(DateTime now,
   );
   final r = _Acak(benih);
 
-  // Warga: 8 per agen.
+  // Warga: 15 per agen (total 45 warga realistis dengan variasi kampung & nomor HP).
   var no = 0;
   for (final a in agenContoh) {
-    for (var i = 1; i <= 8; i++) {
+    for (var i = 1; i <= 15; i++) {
       no++;
       final id = 'W-${a.id}-${i.toString().padLeft(4, '0')}';
       state.warga[id] = Warga(
         id: id,
         nama: '${_namaDepan[(no * 7) % _namaDepan.length]} '
             '${_namaMarga[(no * 5) % _namaMarga.length]}',
-        kampungId: a.kampungIds[i % 2],
-        hp: i % 3 == 0 ? '08124${(1000000 + no * 7919) % 10000000}' : null,
+        kampungId: a.kampungIds[i % a.kampungIds.length],
+        hp: i % 4 != 0 ? '08124${(1000000 + no * 7919) % 10000000}' : null,
         agenId: a.id,
         dibuat: awal,
+        komitmenPrivasi: 'PRIV-$id',
       );
       state.diproses.add(id);
     }
@@ -305,5 +316,35 @@ CloudState buatDataContoh(DateTime now,
   );
   state.audit.add(LogAudit(hari0.subtract(const Duration(days: 1)), 'Sistem',
       'RIWAYAT', '$n transaksi 30 hari terakhir (data contoh)'));
+
+  // Saldo stok awal realistis di gudang koperasi (beberapa item menipis/habis untuk demo alert).
+  const stokAwalDemo = <String, double>{
+    'kopi': 84,
+    'kakao': 42,
+    'ubi': 65,
+    'sayur': 12, // menipis (min 15)
+    'buahmerah': 18,
+    'madu': 14,
+    'beras': 26,
+    'gula': 48,
+    'minyak': 9, // menipis (min 15)
+    'garam': 60,
+    'sabun': 75,
+    'tepung': 22,
+    'teh': 0, // habis (min 12)
+  };
+  for (final e in stokAwalDemo.entries) {
+    state.stok[e.key] = e.value;
+    state.mutasiStok.add(MutasiStok(
+      id: 'STK-INIT-${e.key}',
+      barangId: e.key,
+      jenis: JenisMutasiStok.masuk,
+      qty: e.value,
+      saldoSetelah: e.value,
+      keterangan: 'Stok awal gudang koperasi (data contoh)',
+      oleh: 'LOG01',
+      waktu: awal,
+    ));
+  }
   return state;
 }
