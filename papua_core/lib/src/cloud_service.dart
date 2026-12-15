@@ -1248,12 +1248,225 @@ class CloudService implements CloudApi {
             throw const ApiException(
                 'Hanya batch berstatus menunggu yang dapat disetujui');
           }
-          return b.copyWith(status: StatusBatch.disetujui, penyetuju: oleh);
+          if (b.transaksiIds.isEmpty) {
+            throw const ApiException(
+                'Batch tidak memiliki transaksi untuk disetujui');
+          }
+          final adaDitolak = b.transaksiIds.any(
+            (tid) => b.statusUntukTx(tid) == StatusTxBatch.ditolak,
+          );
+          if (adaDitolak) {
+            throw const ApiException(
+                'Masih ada transaksi ditolak di batch ini. Silakan Ganti atau Keluarkan transaksi yang ditolak terlebih dahulu.');
+          }
+          final statusTxBaru = Map<String, StatusTxBatch>.from(b.statusTx);
+          for (final tid in b.transaksiIds) {
+            statusTxBaru[tid] = StatusTxBatch.disetujui;
+          }
+          return b.copyWith(
+            status: StatusBatch.disetujui,
+            penyetuju: oleh,
+            statusTx: statusTxBaru,
+          );
         });
         _log(oleh, 'BATCH DISETUJUI', id);
         _changed();
         return b;
       });
+
+  @override
+  Future<BatchPembayaran> putuskanTransaksiBatch(
+    String batchId,
+    String transaksiId, {
+    required bool setujui,
+    String? alasan,
+    required String oleh,
+  }) =>
+      writeLock.jalankan(() async {
+        final ket = alasan?.trim() ?? '';
+        if (!setujui && ket.length < 3) {
+          throw const ApiException(
+              'Alasan penolakan transaksi minimal 3 karakter');
+        }
+        final b = _ganti(batchId, (b) {
+          if (b.status != StatusBatch.menunggu) {
+            throw const ApiException(
+                'Keputusan per transaksi hanya bisa diubah saat batch berstatus menunggu');
+          }
+          if (!b.transaksiIds.contains(transaksiId)) {
+            throw ApiException(
+                'Transaksi $transaksiId tidak ada di dalam batch $batchId',
+                statusCode: 404);
+          }
+          final statusBaru = Map<String, StatusTxBatch>.from(b.statusTx);
+          final alasanBaru = Map<String, String>.from(b.alasanTolakTx);
+          if (setujui) {
+            statusBaru[transaksiId] = StatusTxBatch.disetujui;
+            alasanBaru.remove(transaksiId);
+          } else {
+            statusBaru[transaksiId] = StatusTxBatch.ditolak;
+            alasanBaru[transaksiId] = ket;
+          }
+          return b.copyWith(statusTx: statusBaru, alasanTolakTx: alasanBaru);
+        });
+        _log(
+          oleh,
+          setujui ? 'BATCH TX DISETUJUI' : 'BATCH TX DITOLAK',
+          '$batchId / $transaksiId${setujui ? '' : ': $ket'}',
+        );
+        _changed();
+        return b;
+      });
+
+  @override
+  Future<BatchPembayaran> gantiTransaksiBatch(
+    String batchId,
+    String transaksiLamaId, {
+    String? transaksiBaruId,
+    required String oleh,
+  }) =>
+      writeLock.jalankan(() async {
+        final existing = state.batch.firstWhere(
+          (x) => x.id == batchId,
+          orElse: () => throw ApiException('Batch $batchId tidak ditemukan',
+              statusCode: 404),
+        );
+        if (existing.status != StatusBatch.menunggu) {
+          throw const ApiException(
+              'Penggantian transaksi hanya bisa dilakukan saat batch berstatus menunggu');
+        }
+        if (!existing.transaksiIds.contains(transaksiLamaId)) {
+          throw ApiException(
+              'Transaksi $transaksiLamaId tidak ada di dalam batch $batchId',
+              statusCode: 404);
+        }
+        final baruId = transaksiBaruId?.trim();
+        if (baruId == null || baruId.isEmpty) {
+          if (existing.transaksiIds.length <= 1) {
+            throw const ApiException(
+                'Batch minimal memiliki 1 transaksi. Gunakan "Tolak Batch" jika seluruh batch dibatalkan.');
+          }
+        } else {
+          if (baruId == transaksiLamaId) {
+            throw const ApiException(
+                'Transaksi pengganti tidak boleh sama dengan transaksi lama');
+          }
+          final txBaru = state.transaksi[baruId];
+          if (txBaru == null) {
+            throw ApiException('Transaksi pengganti $baruId tidak ditemukan',
+                statusCode: 404);
+          }
+          if (txBaru.jenis != JenisTransaksi.setor ||
+              txBaru.status != StatusTransaksi.valid ||
+              txBaru.batchId != null) {
+            throw const ApiException(
+                'Transaksi pengganti harus berupa setor valid yang belum masuk batch');
+          }
+        }
+
+        final idsBaru = List<String>.from(existing.transaksiIds);
+        final idxLama = idsBaru.indexOf(transaksiLamaId);
+        if (baruId == null || baruId.isEmpty) {
+          idsBaru.removeAt(idxLama);
+        } else {
+          idsBaru[idxLama] = baruId;
+        }
+
+        final txLama = state.transaksi[transaksiLamaId];
+        if (txLama != null && txLama.batchId == batchId) {
+          state.transaksi[transaksiLamaId] =
+              txLama.copyWith(hapusBatchId: true);
+        }
+        if (baruId != null && baruId.isNotEmpty) {
+          final txBaru = state.transaksi[baruId]!;
+          state.transaksi[baruId] = txBaru.copyWith(batchId: batchId);
+        }
+
+        final statusTxBaru = Map<String, StatusTxBatch>.from(existing.statusTx)
+          ..remove(transaksiLamaId);
+        final alasanBaru = Map<String, String>.from(existing.alasanTolakTx)
+          ..remove(transaksiLamaId);
+        if (baruId != null && baruId.isNotEmpty) {
+          statusTxBaru[baruId] = StatusTxBatch.menunggu;
+        }
+
+        var totalBaru = 0;
+        for (final tid in idsBaru) {
+          totalBaru += state.transaksi[tid]?.total ?? 0;
+        }
+
+        final updated = _ganti(
+          batchId,
+          (b) => b.copyWith(
+            transaksiIds: idsBaru,
+            total: totalBaru,
+            statusTx: statusTxBaru,
+            alasanTolakTx: alasanBaru,
+          ),
+        );
+        _log(
+          oleh,
+          baruId == null || baruId.isEmpty
+              ? 'BATCH TX DIKELUARKAN'
+              : 'BATCH TX DIGANTI',
+          baruId == null || baruId.isEmpty
+              ? '$batchId: $transaksiLamaId dikeluarkan (total ${rupiah(totalBaru)})'
+              : '$batchId: $transaksiLamaId -> $baruId (total ${rupiah(totalBaru)})',
+        );
+        _changed();
+        return updated;
+      });
+
+  @override
+  Future<List<PenerimaanWargaBatch>> penerimaBatch(String batchId) async {
+    final b = state.batch.firstWhere(
+      (x) => x.id == batchId,
+      orElse: () =>
+          throw ApiException('Batch $batchId tidak ditemukan', statusCode: 404),
+    );
+    final perWarga = <String, _AkumulasiWargaBatch>{};
+    for (final tid in b.transaksiIds) {
+      if (b.statusUntukTx(tid) == StatusTxBatch.ditolak) continue;
+      final t = state.transaksi[tid];
+      if (t == null) continue;
+      final wId = t.wargaId;
+      if (wId == null) continue;
+      final ak = perWarga.putIfAbsent(wId, _AkumulasiWargaBatch.new);
+      ak.jumlahTransaksi += 1;
+      ak.nilaiBruto += t.nilaiBarang;
+      ak.potonganTarif += t.tarif;
+      ak.totalDiterima += t.total;
+      ak.transaksiIds.add(t.id);
+    }
+    final hasil = perWarga.entries.map((e) {
+      final w = state.warga[e.key];
+      final kampung = w == null
+          ? null
+          : state.kampung.where((k) => k.id == w.kampungId).firstOrNull;
+      return PenerimaanWargaBatch(
+        wargaId: e.key,
+        namaWarga: w?.nama ?? 'Warga ${e.key}',
+        kampung: kampung?.nama ?? (w?.kampungId ?? '-'),
+        hp: w?.hp,
+        jumlahTransaksi: e.value.jumlahTransaksi,
+        nilaiBruto: e.value.nilaiBruto,
+        potonganTarif: e.value.potonganTarif,
+        totalDiterima: e.value.totalDiterima,
+        transaksiIds: List.unmodifiable(e.value.transaksiIds),
+      );
+    }).toList()
+      ..sort((a, b) => b.totalDiterima.compareTo(a.totalDiterima));
+    return hasil;
+  }
+
+  @override
+  Future<List<Transaksi>> kandidatBatch() async => state.transaksi.values
+      .where((t) =>
+          t.jenis == JenisTransaksi.setor &&
+          t.status == StatusTransaksi.valid &&
+          t.batchId == null)
+      .toList()
+    ..sort((a, b) => a.dibuat.compareTo(b.dibuat));
 
   @override
   Future<BatchPembayaran> tolakBatch(String id, String alasan, String oleh) =>
@@ -2216,3 +2429,11 @@ class CloudService implements CloudApi {
 }
 
 String _dua(int n) => n.toString().padLeft(2, '0');
+
+class _AkumulasiWargaBatch {
+  int jumlahTransaksi = 0;
+  int nilaiBruto = 0;
+  int potonganTarif = 0;
+  int totalDiterima = 0;
+  final List<String> transaksiIds = [];
+}

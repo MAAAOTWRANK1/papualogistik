@@ -663,11 +663,64 @@ class Pembatalan {
 
 enum StatusBatch { menunggu, disetujui, dibayar, ditolak }
 
+/// Status verifikasi tiap transaksi di dalam satu [BatchPembayaran].
+enum StatusTxBatch { menunggu, disetujui, ditolak }
+
 /// Jalur pencairan pembayaran dari koperasi ke warga.
 enum MetodeBayar { tunai, rekening }
 
 /// Status penyerahan uang tunai dari Agen ke Warga (untuk pembayaran metode `tunai`).
 enum StatusSerahTunai { menungguAgen, diserahkan, sengketa }
+
+/// Ringkasan nominal uang yang diterima setiap warga pada suatu batch pembayaran.
+class PenerimaanWargaBatch {
+  final String wargaId;
+  final String namaWarga;
+  final String kampung;
+  final String? hp;
+  final int jumlahTransaksi;
+  final int nilaiBruto;
+  final int potonganTarif;
+  final int totalDiterima;
+  final List<String> transaksiIds;
+
+  const PenerimaanWargaBatch({
+    required this.wargaId,
+    required this.namaWarga,
+    required this.kampung,
+    this.hp,
+    required this.jumlahTransaksi,
+    required this.nilaiBruto,
+    required this.potonganTarif,
+    required this.totalDiterima,
+    required this.transaksiIds,
+  });
+
+  Map<String, Object?> toJson() => {
+        'wargaId': wargaId,
+        'namaWarga': namaWarga,
+        'kampung': kampung,
+        if (hp != null) 'hp': hp,
+        'jumlahTransaksi': jumlahTransaksi,
+        'nilaiBruto': nilaiBruto,
+        'potonganTarif': potonganTarif,
+        'totalDiterima': totalDiterima,
+        'transaksiIds': transaksiIds,
+      };
+
+  factory PenerimaanWargaBatch.fromJson(Map<String, Object?> j) =>
+      PenerimaanWargaBatch(
+        wargaId: _reqStr(j, 'wargaId'),
+        namaWarga: _reqStr(j, 'namaWarga'),
+        kampung: _optStr(j, 'kampung') ?? '-',
+        hp: _optStr(j, 'hp'),
+        jumlahTransaksi: _reqInt(j, 'jumlahTransaksi'),
+        nilaiBruto: _reqInt(j, 'nilaiBruto'),
+        potonganTarif: _reqInt(j, 'potonganTarif'),
+        totalDiterima: _reqInt(j, 'totalDiterima'),
+        transaksiIds: _reqList(j, 'transaksiIds').map((e) => '$e').toList(),
+      );
+}
 
 class BatchPembayaran {
   final String id;
@@ -684,6 +737,12 @@ class BatchPembayaran {
   /// Peta `wargaId -> kodeKlaim 6 digit` (hanya untuk tampilan Keuangan/Manajer saat pencairan tunai).
   final Map<String, String> kodeKlaimWarga;
 
+  /// Keputusan per transaksi di dalam batch (`txId -> StatusTxBatch`).
+  final Map<String, StatusTxBatch> statusTx;
+
+  /// Alasan penolakan per transaksi (`txId -> alasan`).
+  final Map<String, String> alasanTolakTx;
+
   const BatchPembayaran({
     required this.id,
     required this.tanggal,
@@ -696,9 +755,16 @@ class BatchPembayaran {
     this.metodeBayar = MetodeBayar.tunai,
     this.referensiBayar,
     this.kodeKlaimWarga = const {},
+    this.statusTx = const {},
+    this.alasanTolakTx = const {},
   });
 
+  StatusTxBatch statusUntukTx(String txId) =>
+      statusTx[txId] ?? StatusTxBatch.menunggu;
+
   BatchPembayaran copyWith({
+    List<String>? transaksiIds,
+    int? total,
     StatusBatch? status,
     String? penyetuju,
     DateTime? dibayar,
@@ -706,12 +772,14 @@ class BatchPembayaran {
     MetodeBayar? metodeBayar,
     String? referensiBayar,
     Map<String, String>? kodeKlaimWarga,
+    Map<String, StatusTxBatch>? statusTx,
+    Map<String, String>? alasanTolakTx,
   }) =>
       BatchPembayaran(
         id: id,
         tanggal: tanggal,
-        transaksiIds: transaksiIds,
-        total: total,
+        transaksiIds: transaksiIds ?? this.transaksiIds,
+        total: total ?? this.total,
         status: status ?? this.status,
         penyetuju: penyetuju ?? this.penyetuju,
         dibayar: dibayar ?? this.dibayar,
@@ -719,6 +787,8 @@ class BatchPembayaran {
         metodeBayar: metodeBayar ?? this.metodeBayar,
         referensiBayar: referensiBayar ?? this.referensiBayar,
         kodeKlaimWarga: kodeKlaimWarga ?? this.kodeKlaimWarga,
+        statusTx: statusTx ?? this.statusTx,
+        alasanTolakTx: alasanTolakTx ?? this.alasanTolakTx,
       );
 
   Map<String, Object?> toJson() => {
@@ -733,6 +803,9 @@ class BatchPembayaran {
         'metodeBayar': metodeBayar.name,
         if (referensiBayar != null) 'referensiBayar': referensiBayar,
         if (kodeKlaimWarga.isNotEmpty) 'kodeKlaimWarga': kodeKlaimWarga,
+        if (statusTx.isNotEmpty)
+          'statusTx': statusTx.map((k, v) => MapEntry(k, v.name)),
+        if (alasanTolakTx.isNotEmpty) 'alasanTolakTx': alasanTolakTx,
       };
   factory BatchPembayaran.fromJson(Map<String, Object?> j) {
     final rawKode = j['kodeKlaimWarga'];
@@ -740,6 +813,24 @@ class BatchPembayaran {
     if (rawKode is Map) {
       for (final e in rawKode.entries) {
         if (e.value is String) kodeMap['${e.key}'] = e.value as String;
+      }
+    }
+    final rawStatusTx = j['statusTx'];
+    final statusTxMap = <String, StatusTxBatch>{};
+    if (rawStatusTx is Map) {
+      for (final e in rawStatusTx.entries) {
+        statusTxMap['${e.key}'] = _enum(
+          StatusTxBatch.values,
+          e.value,
+          'statusTx',
+        );
+      }
+    }
+    final rawAlasanTx = j['alasanTolakTx'];
+    final alasanTxMap = <String, String>{};
+    if (rawAlasanTx is Map) {
+      for (final e in rawAlasanTx.entries) {
+        if (e.value is String) alasanTxMap['${e.key}'] = e.value as String;
       }
     }
     return BatchPembayaran(
@@ -759,6 +850,8 @@ class BatchPembayaran {
           : _enum(MetodeBayar.values, j['metodeBayar'], 'metodeBayar'),
       referensiBayar: _optStr(j, 'referensiBayar'),
       kodeKlaimWarga: kodeMap,
+      statusTx: statusTxMap,
+      alasanTolakTx: alasanTxMap,
     );
   }
 }

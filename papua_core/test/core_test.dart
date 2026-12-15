@@ -915,4 +915,152 @@ void main() {
         target.id, 'Warga lapor selisih Rp 5.000', 'KEU01');
     expect(sengketa.status, StatusSerahTunai.sengketa);
   });
+
+  test(
+      'Batch harian: setujui/tolak/ganti per transaksi & ringkasan penerima per warga',
+      () async {
+    var now = DateTime.utc(2026, 8, 12, 8);
+    final svc = CloudService(buatDataContoh(now), clock: () => now);
+    svc.state.transaksi.clear();
+    svc.state.batch.clear();
+    final wargaList = svc.state.warga.values.take(3).toList();
+    final w1 = wargaList[0].id;
+    final w2 = wargaList[1].id;
+    final w3 = wargaList[2].id;
+    final m = await svc.master();
+    final kw1 = m.kampungById[wargaList[0].kampungId]!;
+    final kw2 = m.kampungById[wargaList[1].kampungId]!;
+    final kw3 = m.kampungById[wargaList[2].kampungId]!;
+    final hargaKopi = m.barangById['kopi']!.harga;
+    final items1 = [ItemTransaksi('kopi', 5, hargaKopi)];
+    final items2 = [ItemTransaksi('kopi', 4, hargaKopi)];
+    final items3 = [ItemTransaksi('kopi', 6, hargaKopi)];
+    final tarif1 = m.tarif.hitung(items1, m.barangById, kw1).total;
+    final tarif2 = m.tarif.hitung(items2, m.barangById, kw2).total;
+    final tarif3 = m.tarif.hitung(items3, m.barangById, kw3).total;
+
+    // Buat 2 transaksi masuk batch, lalu 1 transaksi tambahan sebagai kandidat pengganti
+    final res1 = await svc.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: [
+        CatatanSinkron(
+          'TX-B1',
+          'transaksi',
+          Transaksi(
+            id: 'TX-B1',
+            jenis: JenisTransaksi.setor,
+            agenId: 'AG01',
+            kampungId: kw1.id,
+            wargaId: w1,
+            items: items1,
+            tarifVersi: m.tarif.versi,
+            tarif: tarif1,
+            dibuat: now,
+          ).toJson(),
+        ),
+        CatatanSinkron(
+          'TX-B2',
+          'transaksi',
+          Transaksi(
+            id: 'TX-B2',
+            jenis: JenisTransaksi.setor,
+            agenId: 'AG01',
+            kampungId: kw2.id,
+            wargaId: w2,
+            items: items2,
+            tarifVersi: m.tarif.versi,
+            tarif: tarif2,
+            dibuat: now.add(const Duration(minutes: 1)),
+          ).toJson(),
+        ),
+      ],
+      waktuPerangkat: now,
+    ));
+    expect(res1.ditolak, isEmpty);
+    expect(res1.diterima, ['TX-B1', 'TX-B2']);
+
+    final batch = await svc.buatBatch('KEU01');
+    expect(batch.transaksiIds, ['TX-B1', 'TX-B2']);
+
+    // Sinkron transaksi baru TX-B3 setelah batch dibuat (menjadi kandidat pengganti)
+    now = now.add(const Duration(minutes: 10));
+    final res2 = await svc.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: [
+        CatatanSinkron(
+          'TX-B3',
+          'transaksi',
+          Transaksi(
+            id: 'TX-B3',
+            jenis: JenisTransaksi.setor,
+            agenId: 'AG01',
+            kampungId: kw3.id,
+            wargaId: w3,
+            items: items3,
+            tarifVersi: m.tarif.versi,
+            tarif: tarif3,
+            dibuat: now,
+          ).toJson(),
+        ),
+      ],
+      waktuPerangkat: now,
+    ));
+    expect(res2.ditolak, isEmpty);
+
+    final kandidat = await svc.kandidatBatch();
+    expect(kandidat.map((e) => e.id), contains('TX-B3'));
+
+    // Setujui TX-B1 & Tolak TX-B2
+    await svc.putuskanTransaksiBatch(
+        batch.id, 'TX-B1', setujui: true, oleh: 'KEU01');
+    final bTolakTx = await svc.putuskanTransaksiBatch(
+      batch.id,
+      'TX-B2',
+      setujui: false,
+      alasan: 'Foto timbangan buram',
+      oleh: 'KEU01',
+    );
+    expect(bTolakTx.statusUntukTx('TX-B1'), StatusTxBatch.disetujui);
+    expect(bTolakTx.statusUntukTx('TX-B2'), StatusTxBatch.ditolak);
+
+    // Ringkasan penerima per warga otomatis mengecualikan TX-B2 yang ditolak
+    final penerima1 = await svc.penerimaBatch(batch.id);
+    expect(penerima1.length, 1);
+    expect(penerima1.first.wargaId, w1);
+    expect(penerima1.first.totalDiterima, 5 * hargaKopi - tarif1);
+
+    // Setujui seluruh batch harus ditolak selama masih ada TX berstatus ditolak
+    await expectLater(
+      svc.setujuiBatch(batch.id, 'KEU01'),
+      throwsA(isA<ApiException>()),
+    );
+
+    // Ganti TX-B2 -> TX-B3; total batch & batchId otomatis diperbarui
+    final bDiganti = await svc.gantiTransaksiBatch(
+      batch.id,
+      'TX-B2',
+      transaksiBaruId: 'TX-B3',
+      oleh: 'KEU01',
+    );
+    expect(bDiganti.transaksiIds, ['TX-B1', 'TX-B3']);
+    expect(bDiganti.total, (5 * hargaKopi - tarif1) + (6 * hargaKopi - tarif3));
+    expect(svc.state.transaksi['TX-B2']!.batchId, isNull);
+    expect(svc.state.transaksi['TX-B3']!.batchId, batch.id);
+
+    // Sekarang penerimaBatch berisi w1 & w3 dengan nominal bersih masing-masing
+    final penerima2 = await svc.penerimaBatch(batch.id);
+    expect(penerima2.map((e) => e.wargaId).toSet(), {w1, w3});
+
+    // Keluarkan TX-B3 -> hanya TX-B1 tersisa, lalu setujuiBatch berhasil
+    final bKeluar =
+        await svc.gantiTransaksiBatch(batch.id, 'TX-B3', oleh: 'KEU01');
+    expect(bKeluar.transaksiIds, ['TX-B1']);
+    final bDisetujui = await svc.setujuiBatch(batch.id, 'KEU01');
+    expect(bDisetujui.status, StatusBatch.disetujui);
+    expect(bDisetujui.statusUntukTx('TX-B1'), StatusTxBatch.disetujui);
+  });
 }

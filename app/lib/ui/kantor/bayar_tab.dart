@@ -112,8 +112,10 @@ class BayarTab extends StatelessWidget {
                     _ => Warna.utama,
                   },
                 ),
-                title: Text('${b.id} · ${rupiah(b.total)}'),
+                title: Text('${b.id} · ${rupiah(b.total)}',
+                    style: const TextStyle(fontWeight: FontWeight.w800)),
                 subtitle: Text('${b.transaksiIds.length} transaksi · ${b.status.name}'
+                    '${b.status == StatusBatch.menunggu ? _ringkasStatusTx(b) : ''}'
                     '${b.status == StatusBatch.dibayar ? ' (${b.metodeBayar == MetodeBayar.rekening ? 'Transfer Rekening' : 'Tunai via Agen'})' : ''}'
                     '${b.referensiBayar == null ? '' : ' · Ref: ${b.referensiBayar}'}'
                     '${b.penyetuju == null ? '' : ' oleh ${b.penyetuju}'}'
@@ -230,17 +232,23 @@ class _RincianBatch extends StatelessWidget {
     final s = AppScope.of(context);
     final cekTunai = batch.status == StatusBatch.dibayar &&
         batch.metodeBayar == MetodeBayar.tunai;
-    return FutureBuilder<(List<Transaksi>, List<PenyerahanTunai>)>(
+    return FutureBuilder<
+        (
+          List<Transaksi>,
+          List<PenerimaanWargaBatch>,
+          List<PenyerahanTunai>,
+        )>(
       future: () async {
         final txs = await s.cloudApi.transaksiBatch(batch.id);
+        final penerima = await s.cloudApi.penerimaBatch(batch.id);
         final tunai = cekTunai
             ? await s.cloudApi.daftarSerahTunai(batchId: batch.id)
             : const <PenyerahanTunai>[];
-        return (txs, tunai);
+        return (txs, penerima, tunai);
       }(),
       builder: (context, snap) {
         if (!snap.hasData) return const LinearProgressIndicator();
-        final (list, tunaiList) = snap.data!;
+        final (list, penerimaList, tunaiList) = snap.data!;
         if (list.isEmpty) {
           return const Padding(
             padding: EdgeInsets.all(12),
@@ -248,12 +256,48 @@ class _RincianBatch extends StatelessWidget {
                 style: TextStyle(fontSize: 12, color: Warna.redup)),
           );
         }
+        final namaWargaById = {
+          for (final p in penerimaList) p.wargaId: p.namaWarga,
+        };
+        final totalNetWarga =
+            penerimaList.fold<int>(0, (sum, p) => sum + p.totalDiterima);
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (penerimaList.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.groups_rounded,
+                        size: 18, color: Warna.utama),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Penerimaan Bersih per Warga (${penerimaList.length} warga)',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 13),
+                      ),
+                    ),
+                    Text(
+                      rupiah(totalNetWarga),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                        color: Warna.hijau,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              for (final p in penerimaList)
+                _KartuPenerimaanWarga(p: p, batch: batch),
+              const Divider(height: 16),
+            ],
             if (tunaiList.isNotEmpty) ...[
               const Padding(
-                padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
+                padding: EdgeInsets.fromLTRB(12, 4, 12, 4),
                 child: Text(
                   'Status Penyerahan Tunai ke Warga (Anti-Fraud)',
                   style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
@@ -263,10 +307,102 @@ class _RincianBatch extends StatelessWidget {
                 _KartuStatusSerahTunai(st: st, onRefresh: onRefresh),
               const Divider(height: 16),
             ],
-            for (final t in list) _KartuVerifikasiTransaksi(t: t, master: master),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              child: Text(
+                'Verifikasi Transaksi (${list.length} item)',
+                style:
+                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+              ),
+            ),
+            for (final t in list)
+              _KartuVerifikasiTransaksi(
+                batch: batch,
+                t: t,
+                namaWarga:
+                    t.wargaId == null ? null : namaWargaById[t.wargaId!],
+                master: master,
+                onRefresh: onRefresh,
+              ),
           ],
         );
       },
+    );
+  }
+}
+
+class _KartuPenerimaanWarga extends StatelessWidget {
+  final PenerimaanWargaBatch p;
+  final BatchPembayaran batch;
+  const _KartuPenerimaanWarga({required this.p, required this.batch});
+
+  @override
+  Widget build(BuildContext context) {
+    final jalur = batch.status == StatusBatch.dibayar
+        ? (batch.metodeBayar == MetodeBayar.rekening
+            ? 'Transfer Rekening'
+            : 'Tunai via Agen')
+        : 'Siap Dicairkan';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 3, 12, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Warna.hijau.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Warna.hijau.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 16,
+            backgroundColor: Warna.utama.withValues(alpha: 0.12),
+            child: Text(
+              p.namaWarga.isEmpty ? '?' : p.namaWarga[0].toUpperCase(),
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                color: Warna.utama,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${p.namaWarga} (${p.wargaId})',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
+                Text(
+                  '${p.kampung} · ${p.jumlahTransaksi} setor · '
+                  'Bruto ${rupiah(p.nilaiBruto)} · Ongkos -${rupiah(p.potonganTarif)}',
+                  style: const TextStyle(fontSize: 11, color: Warna.redup),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                rupiah(p.totalDiterima),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13.5,
+                  color: Warna.hijau,
+                ),
+              ),
+              Text(
+                jalur,
+                style: const TextStyle(fontSize: 10.5, color: Warna.redup),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -391,25 +527,51 @@ class _KartuStatusSerahTunai extends StatelessWidget {
 }
 
 class _KartuVerifikasiTransaksi extends StatelessWidget {
+  final BatchPembayaran batch;
   final Transaksi t;
+  final String? namaWarga;
   final MasterData master;
-  const _KartuVerifikasiTransaksi({required this.t, required this.master});
+  final VoidCallback onRefresh;
+  const _KartuVerifikasiTransaksi({
+    required this.batch,
+    required this.t,
+    this.namaWarga,
+    required this.master,
+    required this.onRefresh,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final s = AppScope.of(context);
     final kampung = master.kampungById[t.kampungId]?.nama ?? t.kampungId;
     final agen = master.agenById[t.agenId]?.nama ?? t.agenId;
     final adaFoto = (t.fotoId != null && t.fotoId!.isNotEmpty) ||
         (t.fotoBase64 != null && t.fotoBase64!.isNotEmpty);
+    final statusTx = batch.statusUntukTx(t.id);
+    final alasanTolakTx = batch.alasanTolakTx[t.id];
+    final (labelTx, warnaTx) = switch (statusTx) {
+      StatusTxBatch.disetujui => ('Disetujui', Warna.hijau),
+      StatusTxBatch.ditolak => ('Ditolak', Warna.aksen),
+      StatusTxBatch.menunggu => ('Menunggu', Warna.emas),
+    };
+    final oleh = s.pemilikId ?? 'Keuangan';
 
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Warna.latar,
+        color: statusTx == StatusTxBatch.ditolak
+            ? Warna.aksen.withValues(alpha: 0.05)
+            : Warna.latar,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.black12),
+        border: Border.all(
+          color: statusTx == StatusTxBatch.ditolak
+              ? Warna.aksen.withValues(alpha: 0.45)
+              : statusTx == StatusTxBatch.disetujui
+                  ? Warna.hijau.withValues(alpha: 0.4)
+                  : Colors.black12,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -418,17 +580,27 @@ class _KartuVerifikasiTransaksi extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  t.wargaId ?? t.id,
+                  namaWarga == null
+                      ? (t.wargaId ?? t.id)
+                      : '$namaWarga (${t.wargaId})',
                   style: const TextStyle(
                       fontWeight: FontWeight.w700, fontSize: 13),
                 ),
               ),
+              const SizedBox(width: 6),
+              Lencana(labelTx, warna: warnaTx),
+              const SizedBox(width: 8),
               Text(
                 rupiah(t.total),
-                style: const TextStyle(
+                style: TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 14,
-                    color: Warna.utama),
+                    decoration: statusTx == StatusTxBatch.ditolak
+                        ? TextDecoration.lineThrough
+                        : null,
+                    color: statusTx == StatusTxBatch.ditolak
+                        ? Warna.aksen
+                        : Warna.utama),
               ),
             ],
           ),
@@ -529,10 +701,251 @@ class _KartuVerifikasiTransaksi extends StatelessWidget {
                 ),
             ],
           ),
+          if (statusTx == StatusTxBatch.ditolak &&
+              alasanTolakTx != null &&
+              alasanTolakTx.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Warna.aksen.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'Alasan ditolak: $alasanTolakTx. Gunakan "Ganti" untuk menukar dengan transaksi lain atau mengeluarkannya.',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: Warna.aksen,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          if (batch.status == StatusBatch.menunggu) ...[
+            const Divider(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (statusTx != StatusTxBatch.disetujui)
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      try {
+                        await s.cloudApi.putuskanTransaksiBatch(
+                          batch.id,
+                          t.id,
+                          setujui: true,
+                          oleh: oleh,
+                        );
+                        onRefresh();
+                        if (context.mounted) {
+                          tampilkanPesan(
+                              context, 'Transaksi ${t.id} disetujui');
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          tampilkanPesan(context, '$e', galat: true);
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.check_rounded, size: 16),
+                    label: const Text('Setujui', style: TextStyle(fontSize: 12)),
+                  ),
+                if (statusTx != StatusTxBatch.ditolak)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Warna.aksen,
+                      side: const BorderSide(color: Warna.aksen),
+                    ),
+                    onPressed: () async {
+                      final alasan =
+                          await _dialogAlasanTolakTx(context, t.id);
+                      if (alasan == null) return;
+                      try {
+                        await s.cloudApi.putuskanTransaksiBatch(
+                          batch.id,
+                          t.id,
+                          setujui: false,
+                          alasan: alasan,
+                          oleh: oleh,
+                        );
+                        onRefresh();
+                        if (context.mounted) {
+                          tampilkanPesan(context, 'Transaksi ${t.id} ditolak');
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          tampilkanPesan(context, '$e', galat: true);
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                    label: const Text('Tolak', style: TextStyle(fontSize: 12)),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final pilihan = await _dialogGantiTransaksiBatch(
+                      context,
+                      batch: batch,
+                      transaksiLama: t,
+                      master: master,
+                    );
+                    if (pilihan == null) return;
+                    try {
+                      await s.cloudApi.gantiTransaksiBatch(
+                        batch.id,
+                        t.id,
+                        transaksiBaruId: pilihan.isEmpty ? null : pilihan,
+                        oleh: oleh,
+                      );
+                      onRefresh();
+                      if (context.mounted) {
+                        tampilkanPesan(
+                          context,
+                          pilihan.isEmpty
+                              ? 'Transaksi ${t.id} dikeluarkan dari batch'
+                              : 'Transaksi ${t.id} diganti dengan $pilihan',
+                        );
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        tampilkanPesan(context, '$e', galat: true);
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                  label: const Text('Ganti / Keluarkan',
+                      style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
   }
+}
+
+Future<String?> _dialogAlasanTolakTx(
+    BuildContext context, String txId) async {
+  final ctrl = TextEditingController();
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Tolak Transaksi $txId'),
+      content: TextField(
+        controller: ctrl,
+        maxLines: 2,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Alasan penolakan (min. 3 karakter)',
+          hintText: 'Contoh: Foto timbangan buram atau selisih berat',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: Warna.aksen),
+          onPressed: () {
+            final t = ctrl.text.trim();
+            if (t.length < 3) return;
+            Navigator.pop(ctx, t);
+          },
+          child: const Text('Tolak Transaksi'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Mengembalikan `''` jika dikeluarkan dari batch, atau `txBaruId` jika ditukar, atau `null` jika batal.
+Future<String?> _dialogGantiTransaksiBatch(
+  BuildContext context, {
+  required BatchPembayaran batch,
+  required Transaksi transaksiLama,
+  required MasterData master,
+}) async {
+  final s = AppScope.of(context);
+  final kandidat = await s.cloudApi.kandidatBatch();
+  if (!context.mounted) return null;
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Ganti Transaksi ${transaksiLama.id}'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Pilih transaksi setor valid pengganti (nominal saat ini ${rupiah(transaksiLama.total)}), '
+                'atau keluarkan transaksi ini dari batch.',
+                style: const TextStyle(fontSize: 12.5, color: Warna.redup),
+              ),
+              const SizedBox(height: 12),
+              if (kandidat.isEmpty)
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Warna.emas.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'Belum ada transaksi setor lain yang menunggu batch.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                )
+              else
+                for (final k in kandidat)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    child: ListTile(
+                      dense: true,
+                      title: Text(
+                        '${k.wargaId ?? k.id} · ${rupiah(k.total)}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                      subtitle: Text(
+                        '${k.id} · ${master.kampungById[k.kampungId]?.nama ?? k.kampungId} · '
+                        '${tanggalJam(k.dibuat)}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      trailing: const Icon(Icons.swap_horiz_rounded,
+                          color: Warna.utama),
+                      onTap: () => Navigator.pop(ctx, k.id),
+                    ),
+                  ),
+              if (batch.transaksiIds.length > 1) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Warna.aksen,
+                    side: const BorderSide(color: Warna.aksen),
+                  ),
+                  onPressed: () => Navigator.pop(ctx, ''),
+                  icon: const Icon(Icons.remove_circle_outline, size: 18),
+                  label: const Text('Keluarkan Saja dari Batch Ini'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Batal'),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Dialog reusable untuk melihat foto bukti lapangan & koordinat GPS dari server/lokal.
@@ -912,4 +1325,19 @@ Future<String?> _dialogAlasanSengketa(
   );
   ctrl.dispose();
   return hasil;
+}
+
+String _ringkasStatusTx(BatchPembayaran b) {
+  var setuju = 0;
+  var tolak = 0;
+  for (final tid in b.transaksiIds) {
+    final st = b.statusUntukTx(tid);
+    if (st == StatusTxBatch.disetujui) setuju++;
+    if (st == StatusTxBatch.ditolak) tolak++;
+  }
+  if (setuju == 0 && tolak == 0) return '';
+  final bagian = <String>[];
+  if (setuju > 0) bagian.add('$setuju disetujui');
+  if (tolak > 0) bagian.add('$tolak ditolak');
+  return ' (${bagian.join(', ')})';
 }

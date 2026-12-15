@@ -581,6 +581,45 @@ Handler ruteCloud(
       return _json(
           (await cloud.transaksiBatch(id)).map((e) => e.toJson()).toList());
     })
+    ..get('/batch/<id>/penerima', (Request q, String id) async {
+      _wajibSesi(q, cloud, peranDiizinkan: _peranKeuanganBaca);
+      return _json(
+          (await cloud.penerimaBatch(id)).map((e) => e.toJson()).toList());
+    })
+    ..get('/batch-kandidat', (Request q) async {
+      _wajibSesi(q, cloud, peranDiizinkan: _peranKeuanganBaca);
+      return _json(
+          (await cloud.kandidatBatch()).map((e) => e.toJson()).toList());
+    })
+    ..post('/batch/<id>/transaksi/<txId>/keputusan',
+        (Request q, String id, String txId) async {
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKeuangan);
+      final b = await _body(q);
+      final setujui = b['setujui'];
+      if (setujui is! bool) {
+        throw const ApiException('Field setujui (bool) wajib diisi');
+      }
+      return _json((await cloud.putuskanTransaksiBatch(
+        id,
+        txId,
+        setujui: setujui,
+        alasan: b['alasan'] as String?,
+        oleh: _ekstrakOleh(b, sesi),
+      ))
+          .toJson());
+    })
+    ..post('/batch/<id>/transaksi/<txId>/ganti',
+        (Request q, String id, String txId) async {
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKeuangan);
+      final b = await _body(q);
+      return _json((await cloud.gantiTransaksiBatch(
+        id,
+        txId,
+        transaksiBaruId: b['transaksiBaruId'] as String?,
+        oleh: _ekstrakOleh(b, sesi),
+      ))
+          .toJson());
+    })
     ..get('/kiriman', (Request q) async {
       _wajibSesi(q, cloud, peranDiizinkan: _peranLogistikBaca);
       return _json(

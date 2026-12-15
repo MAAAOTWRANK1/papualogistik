@@ -862,5 +862,12 @@ void main() {
       logApi.daftarSerahTunai(),
       throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
     );
+
+    // KEU01 dapat melihat kandidat batch, sedangkan LOG01 ditolak 403
+    expect(await keuApi.kandidatBatch(), isA<List<Transaksi>>());
+    await expectLater(
+      logApi.kandidatBatch(),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
   });
 }

@@ -601,6 +601,21 @@ abstract class CloudApi {
   Future<PenyerahanTunai> laporSengketaTunai(
       String id, String alasan, String oleh);
   Future<List<Transaksi>> transaksiBatch(String id);
+  Future<BatchPembayaran> putuskanTransaksiBatch(
+    String batchId,
+    String transaksiId, {
+    required bool setujui,
+    String? alasan,
+    required String oleh,
+  });
+  Future<BatchPembayaran> gantiTransaksiBatch(
+    String batchId,
+    String transaksiLamaId, {
+    String? transaksiBaruId,
+    required String oleh,
+  });
+  Future<List<PenerimaanWargaBatch>> penerimaBatch(String batchId);
+  Future<List<Transaksi>> kandidatBatch();
   Future<List<StatusKiriman>> daftarKiriman();
   Future<List<LogAudit>> audit({int batas = 200});
   Future<TarifVersi> tetapkanTarif(

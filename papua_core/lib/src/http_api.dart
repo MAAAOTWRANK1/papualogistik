@@ -288,6 +288,51 @@ class HttpCloudApi implements CloudApi {
       _l(await _kirim('GET', 'batch/$id/transaksi'), Transaksi.fromJson);
 
   @override
+  Future<BatchPembayaran> putuskanTransaksiBatch(
+    String batchId,
+    String transaksiId, {
+    required bool setujui,
+    String? alasan,
+    required String oleh,
+  }) async =>
+      BatchPembayaran.fromJson(_m(await _kirim(
+        'POST',
+        'batch/$batchId/transaksi/$transaksiId/keputusan',
+        {
+          'setujui': setujui,
+          if (alasan != null && alasan.trim().isNotEmpty)
+            'alasan': alasan.trim(),
+          'oleh': oleh,
+        },
+      )));
+
+  @override
+  Future<BatchPembayaran> gantiTransaksiBatch(
+    String batchId,
+    String transaksiLamaId, {
+    String? transaksiBaruId,
+    required String oleh,
+  }) async =>
+      BatchPembayaran.fromJson(_m(await _kirim(
+        'POST',
+        'batch/$batchId/transaksi/$transaksiLamaId/ganti',
+        {
+          if (transaksiBaruId != null && transaksiBaruId.trim().isNotEmpty)
+            'transaksiBaruId': transaksiBaruId.trim(),
+          'oleh': oleh,
+        },
+      )));
+
+  @override
+  Future<List<PenerimaanWargaBatch>> penerimaBatch(String batchId) async => _l(
+      await _kirim('GET', 'batch/$batchId/penerima'),
+      PenerimaanWargaBatch.fromJson);
+
+  @override
+  Future<List<Transaksi>> kandidatBatch() async =>
+      _l(await _kirim('GET', 'batch-kandidat'), Transaksi.fromJson);
+
+  @override
   Future<List<StatusKiriman>> daftarKiriman() async =>
       _l(await _kirim('GET', 'kiriman'), StatusKiriman.fromJson);
 
