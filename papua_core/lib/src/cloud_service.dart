@@ -1619,6 +1619,30 @@ class CloudService implements CloudApi {
     return [for (final t in b.transaksiIds) ?state.transaksi[t]];
   }
 
+  @override
+  Future<List<Transaksi>> daftarTransaksiMutu({int batas = 100}) async {
+    final semua = state.transaksi.values.toList()
+      ..sort((a, b) => b.dibuat.compareTo(a.dibuat));
+    return semua.take(batas).toList();
+  }
+
+  @override
+  Future<void> laporTemuanMutu(
+          String transaksiId, String alasan, String oleh) =>
+      writeLock.jalankan(() async {
+        final ket = alasan.trim();
+        if (ket.length < 3) {
+          throw const ApiException('Keterangan temuan minimal 3 karakter');
+        }
+        final t = state.transaksi[transaksiId];
+        if (t == null) {
+          throw ApiException('Transaksi $transaksiId tidak ditemukan',
+              statusCode: 404);
+        }
+        _log(oleh, 'TEMUAN MUTU', '$transaksiId (${t.agenId}): $ket');
+        _changed();
+      });
+
   // ---------------------------------------------------------------- tarif
 
   @override

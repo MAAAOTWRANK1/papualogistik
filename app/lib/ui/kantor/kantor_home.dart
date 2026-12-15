@@ -12,6 +12,7 @@ import 'bayar_tab.dart';
 import 'kirim_tab.dart';
 import 'laporan_pdf.dart';
 import 'mov_tab.dart';
+import 'mutu_tab.dart';
 import 'stok_tab.dart';
 import 'tarif_tab.dart';
 
@@ -92,6 +93,7 @@ class _KantorHomeState extends State<KantorHome> {
         Peran.mutu => [
             _TabKantor(Icons.insights, 'Kinerja',
                 () => const MovTab(bolehEditMutu: true)),
+            _TabKantor(Icons.scale_outlined, 'Inspeksi', () => const MutuTab()),
             _TabKantor(Icons.inventory_2, 'Stok', () => const StokTab()),
             _TabKantor(Icons.fact_check, 'Audit', () => const AuditTab()),
             _TabKantor(Icons.local_shipping, 'Kirim', () => const KirimTab()),
@@ -100,6 +102,7 @@ class _KantorHomeState extends State<KantorHome> {
             _TabKantor(Icons.insights, 'Kinerja',
                 () => const MovTab(bolehEditMutu: true)),
             _TabKantor(Icons.payments, 'Bayar', () => const BayarTab()),
+            _TabKantor(Icons.scale_outlined, 'Inspeksi', () => const MutuTab()),
             _TabKantor(Icons.local_shipping, 'Kirim', () => const KirimTab()),
             _TabKantor(Icons.inventory_2, 'Stok', () => const StokTab()),
             _TabKantor(Icons.fact_check, 'Audit', () => const AuditTab()),

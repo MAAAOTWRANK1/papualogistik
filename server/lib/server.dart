@@ -625,6 +625,24 @@ Handler ruteCloud(
       return _json(
           (await cloud.daftarKiriman()).map((e) => e.toJson()).toList());
     })
+    ..get('/mutu/transaksi', (Request q) async {
+      _wajibSesi(q, cloud, peranDiizinkan: _peranMutu);
+      final batas =
+          int.tryParse(q.url.queryParameters['batas'] ?? '') ?? 100;
+      return _json((await cloud.daftarTransaksiMutu(batas: batas))
+          .map((e) => e.toJson())
+          .toList());
+    })
+    ..post('/mutu/transaksi/<id>/temuan', (Request q, String id) async {
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranMutu);
+      final b = await _body(q);
+      await cloud.laporTemuanMutu(
+        id,
+        _reqStr(b, 'alasan'),
+        _ekstrakOleh(b, sesi),
+      );
+      return _json({'ok': true});
+    })
     ..get('/audit', (Request q) async {
       _wajibSesi(q, cloud, peranDiizinkan: _peranMutu);
       final rawBatas = int.tryParse(q.url.queryParameters['batas'] ?? '') ?? 200;

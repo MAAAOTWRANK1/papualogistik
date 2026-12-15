@@ -337,6 +337,16 @@ class HttpCloudApi implements CloudApi {
       _l(await _kirim('GET', 'kiriman'), StatusKiriman.fromJson);
 
   @override
+  Future<List<Transaksi>> daftarTransaksiMutu({int batas = 100}) async => _l(
+      await _kirim('GET', 'mutu/transaksi?batas=$batas'), Transaksi.fromJson);
+
+  @override
+  Future<void> laporTemuanMutu(
+          String transaksiId, String alasan, String oleh) async =>
+      await _kirim('POST', 'mutu/transaksi/$transaksiId/temuan',
+          {'alasan': alasan, 'oleh': oleh});
+
+  @override
   Future<List<LogAudit>> audit({int batas = 200}) async =>
       _l(await _kirim('GET', 'audit?batas=$batas'), LogAudit.fromJson);
 
