@@ -270,6 +270,7 @@ CloudState buatDataContoh(DateTime now,
       status: StatusBatch.dibayar,
       penyetuju: 'KEU01 · Kepala Keuangan',
       dibayar: tgl,
+      statusTx: {for (final id in ids) id: StatusTxBatch.disetujui},
     ));
   }
 
