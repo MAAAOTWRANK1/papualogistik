@@ -84,16 +84,17 @@ class _Akar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    if (!s.siap) return const SetupScreen();
-    if (s.terkunci) return const _LayarKunciPin();
+    if (!s.siap) return const SetupScreen(key: ValueKey('setup'));
+    if (s.terkunci) return const _LayarKunciPin(key: ValueKey('kunci'));
+    final id = s.pemilikId ?? '';
     return switch (s.peran!) {
-      Peran.agen => const AgenHome(),
-      Peran.toko => const TokoHome(),
+      Peran.agen => AgenHome(key: ValueKey('agen-$id')),
+      Peran.toko => TokoHome(key: ValueKey('toko-$id')),
       Peran.keuangan ||
       Peran.logistik ||
       Peran.mutu ||
       Peran.manajer =>
-        const KantorHome(),
+        KantorHome(key: ValueKey('kantor-${s.peran!.name}-$id')),
     };
   }
 }
@@ -101,7 +102,7 @@ class _Akar extends StatelessWidget {
 /// Layar kunci otomatis (Auto-Lock PIN) saat aplikasi kembali dari background > 15 menit.
 /// Berjalan 100% offline menggunakan hash PBKDF2 PIN lokal.
 class _LayarKunciPin extends StatefulWidget {
-  const _LayarKunciPin();
+  const _LayarKunciPin({super.key});
 
   @override
   State<_LayarKunciPin> createState() => _LayarKunciPinState();

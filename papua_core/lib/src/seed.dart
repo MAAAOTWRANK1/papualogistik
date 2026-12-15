@@ -273,6 +273,29 @@ CloudState buatDataContoh(DateTime now,
     ));
   }
 
+  // Jadikan transaksi kemarin (d == -1) sebagai 1 batch berstatus `menunggu`
+  // agar Keuangan dapat langsung menguji Setujui / Tolak / Ganti per transaksi,
+  // sementara transaksi hari ini (d == 0) tetap bebas sebagai kandidat pengganti.
+  final idsKemarin = belumBayar[-1];
+  if (idsKemarin != null && idsKemarin.isNotEmpty) {
+    final tglKemarin = hari0.add(const Duration(days: -1, hours: 10));
+    final bidKemarin =
+        'B-${tglKemarin.year}${tglKemarin.month.toString().padLeft(2, '0')}${tglKemarin.day.toString().padLeft(2, '0')}';
+    var totalKemarin = 0;
+    for (final id in idsKemarin) {
+      final t = state.transaksi[id]!;
+      totalKemarin += t.total;
+      state.transaksi[id] = t.copyWith(batchId: bidKemarin);
+    }
+    state.batch.add(BatchPembayaran(
+      id: bidKemarin,
+      tanggal: tglKemarin,
+      transaksiIds: idsKemarin,
+      total: totalKemarin,
+      status: StatusBatch.menunggu,
+    ));
+  }
+
   // Tambahkan 2 kiriman aktif menuju TK01 (belum dipindai toko) agar siap langsung dites pindai QR.
   for (var i = 1; i <= 2; i++) {
     final tKirim = now.subtract(Duration(hours: 4 * i));

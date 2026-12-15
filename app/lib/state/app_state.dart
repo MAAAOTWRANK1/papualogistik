@@ -500,6 +500,9 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }
     notifyListeners();
+    if (mode == ModeKoneksi.server && !sesi.peran.adalahKantor) {
+      unawaited(sinkron().then<void>((_) {}, onError: (_) {}));
+    }
   }
 
   /// Memverifikasi PIN perangkat aktif secara lokal (bekerja penuh saat offline).
@@ -519,13 +522,7 @@ class AppState extends ChangeNotifier {
   Future<void> keluar() async {
     if (sedangSinkron) return;
     final tok = tokenSesi;
-    if (tok != null && tok.isNotEmpty) {
-      try {
-        await cloudApi.keluarSesi(tok);
-      } catch (_) {
-        // Tetap izinkan keluar secara lokal jika sedang offline.
-      }
-    }
+    final api = (tok != null && tok.isNotEmpty) ? cloudApi : null;
     peran = null;
     pemilikId = null;
     tokenSesi = null;
@@ -536,6 +533,14 @@ class AppState extends ChangeNotifier {
     _httpApi?.aturSesi(token: null, idPerangkat: null);
     await _simpanPengaturan();
     notifyListeners();
+    if (api != null && tok != null && tok.isNotEmpty) {
+      unawaited(
+        api.keluarSesi(tok).timeout(const Duration(seconds: 2)).then<void>(
+              (_) {},
+              onError: (_) {},
+            ),
+      );
+    }
   }
 
   /// Mencatat waktu saat aplikasi masuk ke latar belakang (background).

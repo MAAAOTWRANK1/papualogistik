@@ -32,7 +32,7 @@ class _Isi extends StatelessWidget {
   Future<void> _gantiPeranDenganPin(BuildContext context) async {
     final s = AppScope.of(context);
     if (!s.punyaPinLokal) {
-      Navigator.pop(context);
+      Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
       await s.keluar();
       return;
     }
@@ -41,7 +41,7 @@ class _Isi extends StatelessWidget {
       builder: (_) => AppScope(state: s, child: const _DialogKonfirmasiPin()),
     );
     if (ok == true && context.mounted) {
-      Navigator.pop(context);
+      Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
       await s.keluar();
     }
   }
