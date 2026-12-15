@@ -1409,6 +1409,83 @@ class CloudService implements CloudApi {
     final menunggu = valid.where(
         (t) => t.jenis == JenisTransaksi.setor && t.dibayar == null);
 
+    // Agregat bisnis per distrik, agen, & komoditas (30 hari terakhir)
+    final kampungById = {for (final k in state.kampung) k.id: k};
+    final barangById = {for (final b in state.barang) b.id: b};
+    final agenById = {for (final a in state.agen) a.id: a};
+
+    var totalSetor = 0;
+    var totalKirim = 0;
+    var totalOngkos = 0;
+    var totalBerat = 0.0;
+    final perDistrik = <String, ({int tx, double kg, int nilai})>{};
+    final perAgen = <String, ({int tx, int nilai})>{};
+    final perKomoditas = <String, ({double qty, int nilai})>{};
+
+    for (final t in periode) {
+      if (t.jenis == JenisTransaksi.setor) {
+        totalSetor += t.total;
+      } else {
+        totalKirim += t.total;
+      }
+      totalOngkos += t.tarif;
+
+      var beratTx = 0.0;
+      for (final item in t.items) {
+        final b = barangById[item.barangId];
+        beratTx += item.qty * (b?.kgPerSatuan ?? 1.0);
+        final prevK = perKomoditas[item.barangId] ?? (qty: 0.0, nilai: 0);
+        perKomoditas[item.barangId] = (
+          qty: prevK.qty + item.qty,
+          nilai: prevK.nilai + item.nilai,
+        );
+      }
+      totalBerat += beratTx;
+
+      final distrik = kampungById[t.kampungId]?.distrik ?? t.kampungId;
+      final prevD = perDistrik[distrik] ?? (tx: 0, kg: 0.0, nilai: 0);
+      perDistrik[distrik] = (
+        tx: prevD.tx + 1,
+        kg: prevD.kg + beratTx,
+        nilai: prevD.nilai + t.total,
+      );
+
+      final prevA = perAgen[t.agenId] ?? (tx: 0, nilai: 0);
+      perAgen[t.agenId] = (tx: prevA.tx + 1, nilai: prevA.nilai + t.total);
+    }
+
+    final totalSudahDibayar = dibayar.fold<int>(0, (s, t) => s + t.total);
+    final rekapDistrik = [
+      for (final e in perDistrik.entries)
+        RekapDistrik(
+          distrik: e.key,
+          transaksi: e.value.tx,
+          beratKg: e.value.kg,
+          nilai: e.value.nilai,
+        ),
+    ]..sort((a, b) => b.nilai.compareTo(a.nilai));
+
+    final rekapAgen = [
+      for (final e in perAgen.entries)
+        RekapAgen(
+          agenId: e.key,
+          nama: agenById[e.key]?.nama ?? e.key,
+          transaksi: e.value.tx,
+          nilai: e.value.nilai,
+        ),
+    ]..sort((a, b) => b.transaksi.compareTo(a.transaksi));
+
+    final topKomoditas = [
+      for (final e in perKomoditas.entries)
+        RekapKomoditas(
+          barangId: e.key,
+          nama: barangById[e.key]?.nama ?? e.key,
+          satuan: barangById[e.key]?.satuan ?? '',
+          qty: e.value.qty,
+          nilai: e.value.nilai,
+        ),
+    ]..sort((a, b) => b.nilai.compareTo(a.nilai));
+
     return Dashboard(
       dari: dari,
       sampai: now,
@@ -1422,6 +1499,15 @@ class CloudService implements CloudApi {
           .length,
       antreanHub: antreanHub?.call() ?? 0,
       input: state.input,
+      totalNilaiSetor: totalSetor,
+      totalNilaiKirim: totalKirim,
+      totalOngkosAngkut: totalOngkos,
+      totalSudahDibayar: totalSudahDibayar,
+      totalBeratKg: totalBerat,
+      totalWarga: state.warga.length,
+      rekapDistrik: rekapDistrik,
+      rekapAgen: rekapAgen,
+      topKomoditas: topKomoditas.take(6).toList(),
       mov: [
         Indikator(
           kode: 'M1',

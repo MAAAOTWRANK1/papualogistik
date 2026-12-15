@@ -47,16 +47,43 @@ class BayarTab extends StatelessWidget {
                             color: Colors.white,
                             fontSize: 20,
                             fontWeight: FontWeight.w800)),
-                    Text('Total ${rupiah(d.nilaiMenungguBayar)}',
-                        style: const TextStyle(color: Colors.white70)),
+                    Text(
+                      'Menunggu: ${rupiah(d.nilaiMenungguBayar)} · Sudah dibayar (30 hr): ${rupiah(d.totalSudahDibayar)}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                    ),
                     const SizedBox(height: 12),
-                    FilledButton.icon(
-                      onPressed: () => aksi(
-                          () => api.buatBatch('Staf keuangan'),
-                          'Batch hari ini dibuat',
-                          ulang),
-                      icon: const Icon(Icons.playlist_add),
-                      label: const Text('Buat batch hari ini'),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () => aksi(
+                              () => api.buatBatch('Staf keuangan'),
+                              'Batch hari ini dibuat',
+                              ulang),
+                          icon: const Icon(Icons.playlist_add),
+                          label: const Text('Buat batch hari ini'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: () async {
+                            try {
+                              final csv =
+                                  await api.eksporCsv(JenisLaporan.pembayaran);
+                              await Clipboard.setData(ClipboardData(text: csv));
+                              if (context.mounted) {
+                                tampilkanPesan(context,
+                                    'CSV Pembayaran disalin ke papan klip');
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                tampilkanPesan(context, '$e', galat: true);
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: const Text('Salin CSV'),
+                        ),
+                      ],
                     ),
                   ]),
             ),

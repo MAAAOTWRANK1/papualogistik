@@ -3,6 +3,7 @@ import 'package:papua_core/papua_core.dart';
 
 import '../umum/widgets.dart';
 import 'kantor_home.dart';
+import 'laporan_pdf.dart';
 
 /// Ringkasan Kinerja 30 hari terakhir + form input mutu/stock opname berbasis data master server.
 class MovTab extends StatelessWidget {
@@ -20,12 +21,27 @@ class MovTab extends StatelessWidget {
       ),
       builder: (context, data, ulang) {
         final (d, master, stokList) = data;
+        final peran = s.peran ?? Peran.manajer;
+        final adalahManajer = peran == Peran.manajer;
+        final lihatKeuangan =
+            peran == Peran.manajer || peran == Peran.keuangan;
+        final lihatDistribusi =
+            peran == Peran.manajer || peran == Peran.logistik;
+        final lihatStok =
+            peran == Peran.manajer || peran == Peran.logistik || peran == Peran.mutu;
+
         final menipis = stokList.where((e) => e.menipis || e.habis).toList();
         final tercapai = d.mov.where((i) => i.tercapai).length;
         final tarifZona = [
           for (final z in (master.tarif.perKg.keys.toList()..sort()))
             'Z$z: ${rupiah(master.tarif.perKg[z]!)}/kg',
         ].join(' · ');
+        final judulPeran = switch (peran) {
+          Peran.keuangan => 'Ringkasan Keuangan 30 Hari',
+          Peran.logistik => 'Ringkasan Distribusi & Gudang',
+          Peran.mutu => 'Ringkasan Mutu & Opname',
+          _ => 'Ringkasan Eksekutif Koperasi',
+        };
         return ListView(padding: const EdgeInsets.all(16), children: [
           // Kartu ringkasan operasional koperasi bermotif Noken
           NokenPatternHeader(
@@ -37,10 +53,10 @@ class MovTab extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'Ringkasan Operasional 30 Hari',
-                          style: TextStyle(
+                          judulPeran,
+                          style: const TextStyle(
                             color: Warna.emasMuda,
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
@@ -67,28 +83,89 @@ class MovTab extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '${d.jumlahTransaksi} Transaksi Tercatat',
+                    '${d.jumlahTransaksi} Transaksi · ${angka(d.totalBeratKg, desimal: 1)} kg',
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 24,
+                      fontSize: 22,
                       fontWeight: FontWeight.w800,
                       height: 1.2,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Periode ${tanggal(d.dari)} – ${tanggal(d.sampai)} · Tarif Aktif v${master.tarif.versi}',
+                    'Periode ${tanggal(d.dari)} – ${tanggal(d.sampai)} · ${d.totalWarga} warga terdaftar',
                     style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                  if (adalahManajer) ...[
+                    const SizedBox(height: 10),
+                    FilledButton.tonalIcon(
+                      onPressed: () => cetakAtauBagikanLaporanPdf(context),
+                      icon: const Icon(Icons.picture_as_pdf_rounded, size: 18),
+                      label: const Text('Cetak / Bagikan Rekap PDF'),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
           const SizedBox(height: 12),
+
+          if (lihatKeuangan) ...[
+            const Judul('Arus Kas & Volume (30 Hari)'),
+            IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(
+                  child: _Ringkas(
+                    rupiah(d.totalNilaiSetor),
+                    'Nilai Setor Warga',
+                    'Hasil bumi dibeli',
+                    ikon: Icons.agriculture_rounded,
+                    ukuranAngka: 17,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _Ringkas(
+                    rupiah(d.totalNilaiKirim),
+                    'Nilai Kirim Pokok',
+                    'Distribusi ke toko',
+                    ikon: Icons.storefront_rounded,
+                    ukuranAngka: 17,
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 10),
+            IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(
+                  child: _Ringkas(
+                    rupiah(d.totalSudahDibayar),
+                    'Sudah Dibayar',
+                    'Pencairan batch lunas',
+                    ikon: Icons.check_circle_outline,
+                    ukuranAngka: 17,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _Ringkas(
+                    rupiah(d.totalOngkosAngkut),
+                    'Ongkos Angkut',
+                    'Tarif zona v${master.tarif.versi}',
+                    ikon: Icons.local_shipping_outlined,
+                    ukuranAngka: 17,
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 12),
+          ],
+
           // Grid 2x2 metrik operasional real-time
           IntrinsicHeight(
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -153,7 +230,7 @@ class MovTab extends StatelessWidget {
               ),
             ),
           ),
-          if (menipis.isNotEmpty) ...[
+          if (lihatStok && menipis.isNotEmpty) ...[
             const SizedBox(height: 8),
             Card(
               color: Warna.aksenMuda,
@@ -177,6 +254,99 @@ class MovTab extends StatelessWidget {
                       .join(' · '),
                   style: const TextStyle(fontSize: 12),
                 ),
+              ),
+            ),
+          ],
+
+          if (lihatDistribusi && d.rekapDistrik.isNotEmpty) ...[
+            const Judul('Aktivitas per Distrik (30 Hari)'),
+            Card(
+              child: Column(
+                children: [
+                  for (var idx = 0; idx < d.rekapDistrik.length; idx++) ...[
+                    if (idx > 0) const Divider(height: 1),
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.location_city_rounded,
+                          color: Warna.utama, size: 20),
+                      title: Text(d.rekapDistrik[idx].distrik,
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text(
+                        '${d.rekapDistrik[idx].transaksi} transaksi · ${angka(d.rekapDistrik[idx].beratKg, desimal: 1)} kg',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: Text(
+                        rupiah(d.rekapDistrik[idx].nilai),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+
+          if (lihatStok && d.topKomoditas.isNotEmpty) ...[
+            const Judul('Komoditas Teratas (30 Hari)'),
+            Card(
+              child: Column(
+                children: [
+                  for (var idx = 0; idx < d.topKomoditas.length; idx++) ...[
+                    if (idx > 0) const Divider(height: 1),
+                    ListTile(
+                      dense: true,
+                      leading: IkonBarang(d.topKomoditas[idx].barangId, size: 34),
+                      title: Text(d.topKomoditas[idx].nama,
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text(
+                        '${angka(d.topKomoditas[idx].qty, desimal: 1)} ${d.topKomoditas[idx].satuan}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: Text(
+                        rupiah(d.topKomoditas[idx].nilai),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+
+          if (adalahManajer && d.rekapAgen.isNotEmpty) ...[
+            const Judul('Kinerja Agen Lapangan (30 Hari)'),
+            Card(
+              child: Column(
+                children: [
+                  for (var idx = 0; idx < d.rekapAgen.length; idx++) ...[
+                    if (idx > 0) const Divider(height: 1),
+                    ListTile(
+                      dense: true,
+                      leading: CircleAvatar(
+                        radius: 16,
+                        backgroundColor: Warna.utamaMuda,
+                        foregroundColor: Warna.utama,
+                        child: Text(d.rekapAgen[idx].agenId.substring(0, 2),
+                            style: const TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w800)),
+                      ),
+                      title: Text(
+                          '${d.rekapAgen[idx].nama} (${d.rekapAgen[idx].agenId})',
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text(
+                        '${d.rekapAgen[idx].transaksi} transaksi tercatat',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: Text(
+                        rupiah(d.rekapAgen[idx].nilai),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],
@@ -223,7 +393,9 @@ class _Ringkas extends StatelessWidget {
   final String label;
   final String? sub;
   final IconData? ikon;
-  const _Ringkas(this.angka, this.label, this.sub, {this.ikon});
+  final double ukuranAngka;
+  const _Ringkas(this.angka, this.label, this.sub,
+      {this.ikon, this.ukuranAngka = 22});
   @override
   Widget build(BuildContext context) => Card(
         margin: EdgeInsets.zero,
@@ -232,13 +404,18 @@ class _Ringkas extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(
               children: [
-                Text(angka,
-                    style: const TextStyle(
-                        fontSize: 24,
+                Expanded(
+                  child: Text(
+                    angka,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: ukuranAngka,
                         fontWeight: FontWeight.w800,
-                        color: Warna.honai)),
-                const Spacer(),
-                if (ikon != null) Icon(ikon, size: 20, color: Warna.utama),
+                        color: Warna.honai),
+                  ),
+                ),
+                if (ikon != null) Icon(ikon, size: 19, color: Warna.utama),
               ],
             ),
             const SizedBox(height: 2),

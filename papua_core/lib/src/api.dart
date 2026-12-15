@@ -310,6 +310,94 @@ class InputMutu {
   }
 }
 
+class RekapDistrik {
+  final String distrik;
+  final int transaksi;
+  final double beratKg;
+  final int nilai;
+
+  const RekapDistrik({
+    required this.distrik,
+    required this.transaksi,
+    required this.beratKg,
+    required this.nilai,
+  });
+
+  Map<String, Object?> toJson() => {
+        'distrik': distrik,
+        'transaksi': transaksi,
+        'beratKg': beratKg,
+        'nilai': nilai,
+      };
+
+  factory RekapDistrik.fromJson(Map<String, Object?> j) => RekapDistrik(
+        distrik: j['distrik'] as String,
+        transaksi: j['transaksi'] as int,
+        beratKg: (j['beratKg'] as num).toDouble(),
+        nilai: j['nilai'] as int,
+      );
+}
+
+class RekapAgen {
+  final String agenId;
+  final String nama;
+  final int transaksi;
+  final int nilai;
+
+  const RekapAgen({
+    required this.agenId,
+    required this.nama,
+    required this.transaksi,
+    required this.nilai,
+  });
+
+  Map<String, Object?> toJson() => {
+        'agenId': agenId,
+        'nama': nama,
+        'transaksi': transaksi,
+        'nilai': nilai,
+      };
+
+  factory RekapAgen.fromJson(Map<String, Object?> j) => RekapAgen(
+        agenId: j['agenId'] as String,
+        nama: j['nama'] as String,
+        transaksi: j['transaksi'] as int,
+        nilai: j['nilai'] as int,
+      );
+}
+
+class RekapKomoditas {
+  final String barangId;
+  final String nama;
+  final String satuan;
+  final double qty;
+  final int nilai;
+
+  const RekapKomoditas({
+    required this.barangId,
+    required this.nama,
+    required this.satuan,
+    required this.qty,
+    required this.nilai,
+  });
+
+  Map<String, Object?> toJson() => {
+        'barangId': barangId,
+        'nama': nama,
+        'satuan': satuan,
+        'qty': qty,
+        'nilai': nilai,
+      };
+
+  factory RekapKomoditas.fromJson(Map<String, Object?> j) => RekapKomoditas(
+        barangId: j['barangId'] as String,
+        nama: j['nama'] as String,
+        satuan: j['satuan'] as String,
+        qty: (j['qty'] as num).toDouble(),
+        nilai: j['nilai'] as int,
+      );
+}
+
 class Dashboard {
   final DateTime dari;
   final DateTime sampai;
@@ -321,6 +409,15 @@ class Dashboard {
   final int kirimanBelumDikonfirmasi;
   final int antreanHub;
   final InputMutu input;
+  final int totalNilaiSetor;
+  final int totalNilaiKirim;
+  final int totalOngkosAngkut;
+  final int totalSudahDibayar;
+  final double totalBeratKg;
+  final int totalWarga;
+  final List<RekapDistrik> rekapDistrik;
+  final List<RekapAgen> rekapAgen;
+  final List<RekapKomoditas> topKomoditas;
 
   const Dashboard({
     required this.dari,
@@ -333,6 +430,15 @@ class Dashboard {
     required this.kirimanBelumDikonfirmasi,
     required this.antreanHub,
     required this.input,
+    this.totalNilaiSetor = 0,
+    this.totalNilaiKirim = 0,
+    this.totalOngkosAngkut = 0,
+    this.totalSudahDibayar = 0,
+    this.totalBeratKg = 0,
+    this.totalWarga = 0,
+    this.rekapDistrik = const [],
+    this.rekapAgen = const [],
+    this.topKomoditas = const [],
   });
 
   Map<String, Object?> toJson() => {
@@ -346,6 +452,15 @@ class Dashboard {
         'kirimanBelumDikonfirmasi': kirimanBelumDikonfirmasi,
         'antreanHub': antreanHub,
         'input': input.toJson(),
+        'totalNilaiSetor': totalNilaiSetor,
+        'totalNilaiKirim': totalNilaiKirim,
+        'totalOngkosAngkut': totalOngkosAngkut,
+        'totalSudahDibayar': totalSudahDibayar,
+        'totalBeratKg': totalBeratKg,
+        'totalWarga': totalWarga,
+        'rekapDistrik': rekapDistrik.map((e) => e.toJson()).toList(),
+        'rekapAgen': rekapAgen.map((e) => e.toJson()).toList(),
+        'topKomoditas': topKomoditas.map((e) => e.toJson()).toList(),
       };
   factory Dashboard.fromJson(Map<String, Object?> j) => Dashboard(
         dari: DateTime.parse(j['dari'] as String),
@@ -358,6 +473,15 @@ class Dashboard {
         kirimanBelumDikonfirmasi: j['kirimanBelumDikonfirmasi'] as int,
         antreanHub: j['antreanHub'] as int,
         input: InputMutu.fromJson(_map(j['input'], 'input')),
+        totalNilaiSetor: (j['totalNilaiSetor'] as int?) ?? 0,
+        totalNilaiKirim: (j['totalNilaiKirim'] as int?) ?? 0,
+        totalOngkosAngkut: (j['totalOngkosAngkut'] as int?) ?? 0,
+        totalSudahDibayar: (j['totalSudahDibayar'] as int?) ?? 0,
+        totalBeratKg: (j['totalBeratKg'] as num?)?.toDouble() ?? 0,
+        totalWarga: (j['totalWarga'] as int?) ?? 0,
+        rekapDistrik: _list(j['rekapDistrik'], RekapDistrik.fromJson),
+        rekapAgen: _list(j['rekapAgen'], RekapAgen.fromJson),
+        topKomoditas: _list(j['topKomoditas'], RekapKomoditas.fromJson),
       );
 }
 

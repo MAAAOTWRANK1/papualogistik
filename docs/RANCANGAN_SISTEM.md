@@ -4,7 +4,7 @@
 | Atribut | Keterangan |
 | :--- | :--- |
 | **Nama Sistem** | PapuaLogistik Digital |
-| **Versi Rilis** | `v1.3.2` (Aplikasi Android `1.3.2+7` · Server `0.4.0`) |
+| **Versi Rilis** | `v1.3.3` (Aplikasi Android `1.3.3+8` · Server `0.4.0`) |
 | **Konteks Bisnis** | Koperasi Distribusi Hasil Bumi & Kebutuhan Pokok Pegunungan Tengah Papua (2.400 warga) |
 | **Arsitektur Utama** | Hybrid *Offline-First*, *Hub Store-and-Forward*, & Estafet Berkas `.plg` |
 | **Repositori** | https://github.com/MAAAOTWRANK1/papualogistik |
@@ -369,7 +369,7 @@ Seluruh endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`, 
 ### 8.2 Prinsip UI/UX Lapangan
 - **Identitas Visual:** Palet warna *Lembah Pegunungan Tengah* bermotif **Noken** berkontras tinggi untuk keterbacaan di luar ruangan.
 - **Lampu Indikator Koneksi ala BCA Mobile:** Titik indikator bulat (`14dp`) Hijau/Kuning/Merah di AppBar dengan *bottom-sheet* detail & tombol sinkron cepat.
-- **Layar Masuk & Dashboard Operasional:** Login realistis ID Pengguna + PIN, serta Dashboard **Kinerja** operasional 30 hari real-time (grid 2×2 *Menunggu Bayar / Kiriman Berjalan / Antrean Hub / Kampung Aktif*, kartu Tarif Aktif, & kesehatan layanan).
+- **Layar Masuk & Dashboard Operasional:** Login realistis ID Pengguna + PIN, serta Dashboard **Kinerja** kontekstual per peran (arus kas 30 hari, total tonase kg, rekap per distrik, top komoditas, kinerja agen lapangan, peringatan stok menipis, kartu tarif aktif, & kesehatan layanan).
 
 ### 8.3 Pengujian QA/QC & Strategi Deployment
 
