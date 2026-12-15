@@ -829,4 +829,90 @@ void main() {
     final riwayat = await svc.riwayatStok(barangId: 'beras');
     expect(riwayat.length, greaterThanOrEqualTo(3));
   });
+
+  test('Skema bayar Tunai via Agen & Rekening + Anti-Fraud kode klaim 6-digit warga',
+      () async {
+    final now = DateTime(2026, 12, 15, 14);
+    final svc = CloudService(buatDataContoh(now), clock: () => now);
+    final batch = await svc.buatBatch('KEU01');
+    await svc.setujuiBatch(batch.id, 'KEU01');
+
+    // 1. Bayar via Tunai Agen menghasilkan kode klaim 6-digit & tugas serah tunai
+    final dibayar = await svc.bayarBatch(
+      batch.id,
+      'KEU01',
+      metode: MetodeBayar.tunai,
+      referensi: 'Kas keluar AG01',
+    );
+    expect(dibayar.metodeBayar, MetodeBayar.tunai);
+    expect(dibayar.kodeKlaimWarga, isNotEmpty);
+
+    final daftar = await svc.daftarSerahTunai(batchId: batch.id);
+    expect(daftar, isNotEmpty);
+    final target = daftar.firstWhere((e) => e.agenId == 'AG01');
+    final kodeBenar = dibayar.kodeKlaimWarga[target.wargaId]!;
+    expect(kodeBenar.length, 6);
+
+    // 2. Agen sinkron menerima tugas serah tunai (tanpa kode plaintext)
+    final resAgen = await svc.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: const [],
+      waktuPerangkat: now,
+    ));
+    expect(resAgen.serahTunai.any((e) => e.id == target.id), isTrue);
+
+    // 3. Agen mencoba memalsukan serah tunai dengan kode salah -> DITOLAK
+    final resSalah = await svc.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: [
+        CatatanSinkron(
+          target.id,
+          'serah_tunai',
+          KonfirmasiSerahTunai(
+            id: target.id,
+            agenId: 'AG01',
+            diserahkanPada: now,
+            kodeKonfirmasi: '000000',
+          ).toJson(),
+        ),
+      ],
+      waktuPerangkat: now,
+    ));
+    expect(resSalah.ditolak.containsKey(target.id), isTrue);
+
+    // 4. Agen memasukkan kode 6-digit dari warga -> DITERIMA & terverifikasi
+    final resBenar = await svc.sinkron(SyncRequest(
+      perangkatId: 'HP-AG01',
+      peran: Peran.agen,
+      pemilikId: 'AG01',
+      catatan: [
+        CatatanSinkron(
+          target.id,
+          'serah_tunai',
+          KonfirmasiSerahTunai(
+            id: target.id,
+            agenId: 'AG01',
+            diserahkanPada: now,
+            kodeKonfirmasi: kodeBenar,
+            gps: const KoordinatGps(lat: -4.09, lng: 138.94, akurasi: 8),
+          ).toJson(),
+        ),
+      ],
+      waktuPerangkat: now,
+    ));
+    expect(resBenar.diterima, [target.id]);
+    final sesudah = (await svc.daftarSerahTunai(batchId: batch.id))
+        .firstWhere((e) => e.id == target.id);
+    expect(sesudah.status, StatusSerahTunai.diserahkan);
+    expect(sesudah.terverifikasiKode, isTrue);
+
+    // 5. Lapor sengketa mengubah status menjadi sengketa
+    final sengketa = await svc.laporSengketaTunai(
+        target.id, 'Warga lapor selisih Rp 5.000', 'KEU01');
+    expect(sengketa.status, StatusSerahTunai.sengketa);
+  });
 }

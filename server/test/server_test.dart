@@ -855,5 +855,12 @@ void main() {
       ),
       throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
     );
+
+    // KEU01 dapat melihat daftar serah tunai, LOG01 ditolak 403
+    expect(await keuApi.daftarSerahTunai(), isA<List<PenyerahanTunai>>());
+    await expectLater(
+      logApi.daftarSerahTunai(),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+    );
   });
 }

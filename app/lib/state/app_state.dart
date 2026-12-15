@@ -138,6 +138,7 @@ class AppState extends ChangeNotifier {
   List<Warga> _wargaServer = [];
   List<Transaksi> _txServer = [];
   List<Konfirmasi> _konfServer = [];
+  List<PenyerahanTunai> _serahTunaiServer = [];
   List<CatatanSinkron> outbox = [];
 
   /// Catatan yang sudah diterima Hub lokal tapi belum dikonfirmasi sampai Cloud.
@@ -482,6 +483,7 @@ class AppState extends ChangeNotifier {
       _wargaServer = res.warga;
       _txServer = res.transaksi;
       _konfServer = res.konfirmasi;
+      _serahTunaiServer = res.serahTunai;
       terakhirSinkron = now;
       await _simpanPerangkat();
     } else if (master == null &&
@@ -606,6 +608,7 @@ class AppState extends ChangeNotifier {
       _wargaServer = l('warga', Warga.fromJson);
       _txServer = l('transaksi', Transaksi.fromJson);
       _konfServer = l('konfirmasi', Konfirmasi.fromJson);
+      _serahTunaiServer = l('serahTunai', PenyerahanTunai.fromJson);
       _diHub = l('diHub', CatatanSinkron.fromJson);
       riwayatSinkron = l('riwayat', HasilSinkron.fromJson);
       terakhirSinkron = d?['terakhirSinkron'] == null
@@ -616,6 +619,7 @@ class AppState extends ChangeNotifier {
       _wargaServer = [];
       _txServer = [];
       _konfServer = [];
+      _serahTunaiServer = [];
       _diHub = [];
       riwayatSinkron = [];
       terakhirSinkron = null;
@@ -628,6 +632,7 @@ class AppState extends ChangeNotifier {
         'warga': _wargaServer.map((e) => e.toJson()).toList(),
         'transaksi': _txServer.map((e) => e.toJson()).toList(),
         'konfirmasi': _konfServer.map((e) => e.toJson()).toList(),
+        'serahTunai': _serahTunaiServer.map((e) => e.toJson()).toList(),
         'diHub': _diHub.map((e) => e.toJson()).toList(),
         'riwayat': riwayatSinkron.map((e) => e.toJson()).toList(),
         'terakhirSinkron': terakhirSinkron?.toIso8601String(),
@@ -693,6 +698,31 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ aksi agen
+
+  /// Daftar tugas serah terima uang tunai untuk agen ini (menggabungkan cache
+  /// server dengan konfirmasi offline yang sedang mengantre di outbox).
+  List<PenyerahanTunai> get serahTunai {
+    final map = <String, PenyerahanTunai>{
+      for (final st in _serahTunaiServer) st.id: st,
+    };
+    for (final c in outbox) {
+      if (c.tipe != 'serah_tunai') continue;
+      try {
+        final k = KonfirmasiSerahTunai.fromJson(c.data);
+        final lama = map[k.id];
+        if (lama != null) {
+          map[k.id] = lama.copyWith(
+            status: StatusSerahTunai.diserahkan,
+            diserahkanPada: k.diserahkanPada,
+            gps: k.gps,
+            terverifikasiKode: k.kodeKonfirmasi.trim().isNotEmpty,
+            catatan: k.catatan,
+          );
+        }
+      } catch (_) {}
+    }
+    return map.values.toList()..sort((a, b) => b.dibuat.compareTo(a.dibuat));
+  }
 
   String _cap(DateTime t) =>
       '${t.year}${_dua(t.month)}${_dua(t.day)}${_dua(t.hour)}${_dua(t.minute)}';
@@ -832,6 +862,47 @@ class AppState extends ChangeNotifier {
     );
     await _antre(CatatanSinkron(k.id, 'konfirmasi', k.toJson()));
     return k;
+  }
+
+  /// Mencatat serah terima uang tunai dari Agen kepada Warga (100% offline-safe).
+  /// Memverifikasi kode klaim 6-digit warga terhadap `kodeHash` secara lokal.
+  Future<void> konfirmasiSerahTunai({
+    required PenyerahanTunai target,
+    required String kodeKonfirmasi,
+    KoordinatGps? gps,
+    String? fotoBase64,
+    String? catatan,
+  }) async {
+    final kode = kodeKonfirmasi.trim();
+    final punyaHp = target.hpWarga != null && target.hpWarga!.trim().isNotEmpty;
+    final fotoBersih = sanitasiFotoBase64(fotoBase64);
+
+    if (kode.isNotEmpty) {
+      if (!target.cekKode(kode)) {
+        throw const ApiException(
+          'Kode klaim 6-digit warga salah. Minta warga membaca ulang kode dari SMS/voucher koperasi.',
+        );
+      }
+    } else if (punyaHp) {
+      throw const ApiException(
+        'Warga memiliki nomor HP: wajib memasukkan kode klaim 6-digit yang dibacakan warga.',
+      );
+    } else if (fotoBersih == null) {
+      throw const ApiException(
+        'Warga tanpa nomor HP wajib melampirkan foto bukti penyerahan uang tunai.',
+      );
+    }
+
+    final payload = KonfirmasiSerahTunai(
+      id: target.id,
+      agenId: pemilikId!,
+      diserahkanPada: now,
+      kodeKonfirmasi: kode,
+      gps: gps?.sanitasi(),
+      fotoBase64: fotoBersih,
+      catatan: catatan?.trim().isEmpty == true ? null : catatan?.trim(),
+    );
+    await _antre(CatatanSinkron(target.id, 'serah_tunai', payload.toJson()));
   }
 
   Future<void> _antre(CatatanSinkron c) async {
@@ -994,6 +1065,9 @@ class AppState extends ChangeNotifier {
       }
       if (res.konfirmasi.isNotEmpty || res.tujuan != 'hub') {
         _konfServer = res.konfirmasi;
+      }
+      if (res.serahTunai.isNotEmpty || res.tujuan != 'hub') {
+        _serahTunaiServer = res.serahTunai;
       }
       terakhirSinkron = now;
       final h = HasilSinkron(

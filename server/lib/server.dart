@@ -543,8 +543,38 @@ Handler ruteCloud(
     ..post('/batch/<id>/bayar', (Request q, String id) async {
       final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKeuangan);
       final b = await _body(q);
-      return _json(
-          (await cloud.bayarBatch(id, _ekstrakOleh(b, sesi))).toJson());
+      final rawMetode = b['metode'] as String?;
+      final metode = rawMetode == null
+          ? MetodeBayar.tunai
+          : MetodeBayar.values.where((e) => e.name == rawMetode).firstOrNull;
+      if (metode == null) {
+        throw ApiException('Metode bayar "$rawMetode" tidak dikenal');
+      }
+      final ref = b['referensi'] as String?;
+      return _json((await cloud.bayarBatch(
+        id,
+        _ekstrakOleh(b, sesi),
+        metode: metode,
+        referensi: ref,
+      ))
+          .toJson());
+    })
+    ..get('/serah-tunai', (Request q) async {
+      _wajibSesi(q, cloud, peranDiizinkan: _peranKeuanganBaca);
+      final batchId = q.url.queryParameters['batchId'];
+      return _json((await cloud.daftarSerahTunai(batchId: batchId))
+          .map((e) => e.toJson())
+          .toList());
+    })
+    ..post('/serah-tunai/<id>/sengketa', (Request q, String id) async {
+      final sesi = _wajibSesi(q, cloud, peranDiizinkan: _peranKeuangan);
+      final b = await _body(q);
+      return _json((await cloud.laporSengketaTunai(
+        id,
+        _reqStr(b, 'alasan'),
+        _ekstrakOleh(b, sesi),
+      ))
+          .toJson());
     })
     ..get('/batch/<id>/transaksi', (Request q, String id) async {
       _wajibSesi(q, cloud, peranDiizinkan: _peranKeuanganBaca);

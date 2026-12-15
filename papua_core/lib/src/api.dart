@@ -175,6 +175,9 @@ class SyncResponse {
 
   /// Toko: konfirmasi penerimaan yang sudah tercatat di cloud.
   final List<Konfirmasi> konfirmasi;
+
+  /// Agen: daftar serah terima tunai warga yang ditugaskan ke agen ini.
+  final List<PenyerahanTunai> serahTunai;
   final DateTime waktuServer;
 
   const SyncResponse({
@@ -188,6 +191,7 @@ class SyncResponse {
     required this.waktuServer,
     this.tunda = const {},
     this.konfirmasi = const [],
+    this.serahTunai = const [],
   });
 
   Map<String, Object?> toJson() => {
@@ -200,6 +204,8 @@ class SyncResponse {
         'warga': warga.map((e) => e.toJson()).toList(),
         'transaksi': transaksi.map((e) => e.toJson()).toList(),
         'konfirmasi': konfirmasi.map((e) => e.toJson()).toList(),
+        if (serahTunai.isNotEmpty)
+          'serahTunai': serahTunai.map((e) => e.toJson()).toList(),
         'waktuServer': waktuServer.toIso8601String(),
       };
   factory SyncResponse.fromJson(Map<String, Object?> j) => SyncResponse(
@@ -212,6 +218,7 @@ class SyncResponse {
         warga: _list(j['warga'], Warga.fromJson),
         transaksi: _list(j['transaksi'], Transaksi.fromJson),
         konfirmasi: _list(j['konfirmasi'], Konfirmasi.fromJson),
+        serahTunai: _list(j['serahTunai'], PenyerahanTunai.fromJson),
         waktuServer: DateTime.parse(j['waktuServer'] as String),
       );
 }
@@ -584,7 +591,15 @@ abstract class CloudApi {
   Future<BatchPembayaran> buatBatch(String oleh);
   Future<BatchPembayaran> setujuiBatch(String id, String oleh);
   Future<BatchPembayaran> tolakBatch(String id, String alasan, String oleh);
-  Future<BatchPembayaran> bayarBatch(String id, String oleh);
+  Future<BatchPembayaran> bayarBatch(
+    String id,
+    String oleh, {
+    MetodeBayar metode = MetodeBayar.tunai,
+    String? referensi,
+  });
+  Future<List<PenyerahanTunai>> daftarSerahTunai({String? batchId});
+  Future<PenyerahanTunai> laporSengketaTunai(
+      String id, String alasan, String oleh);
   Future<List<Transaksi>> transaksiBatch(String id);
   Future<List<StatusKiriman>> daftarKiriman();
   Future<List<LogAudit>> audit({int batas = 200});

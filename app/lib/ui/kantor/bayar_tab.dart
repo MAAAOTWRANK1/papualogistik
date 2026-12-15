@@ -114,6 +114,8 @@ class BayarTab extends StatelessWidget {
                 ),
                 title: Text('${b.id} · ${rupiah(b.total)}'),
                 subtitle: Text('${b.transaksiIds.length} transaksi · ${b.status.name}'
+                    '${b.status == StatusBatch.dibayar ? ' (${b.metodeBayar == MetodeBayar.rekening ? 'Transfer Rekening' : 'Tunai via Agen'})' : ''}'
+                    '${b.referensiBayar == null ? '' : ' · Ref: ${b.referensiBayar}'}'
                     '${b.penyetuju == null ? '' : ' oleh ${b.penyetuju}'}'
                     '${b.dibayar == null ? '' : ' · ${tanggal(b.dibayar!)}'}'
                     '${b.alasanTolak == null ? '' : '\nAlasan ditolak: ${b.alasanTolak}'}'),
@@ -171,16 +173,43 @@ class BayarTab extends StatelessWidget {
                           ),
                         if (b.status == StatusBatch.disetujui)
                           FilledButton.icon(
-                            onPressed: () => aksi(
-                                () => api.bayarBatch(b.id, 'Staf keuangan'),
-                                'Batch ditandai dibayar',
-                                ulang),
+                            onPressed: () async {
+                              final pilih =
+                                  await _dialogPilihMetodeBayar(context, b);
+                              if (pilih == null) return;
+                              try {
+                                final hasil = await api.bayarBatch(
+                                  b.id,
+                                  'Staf keuangan',
+                                  metode: pilih.$1,
+                                  referensi: pilih.$2,
+                                );
+                                ulang();
+                                if (context.mounted) {
+                                  tampilkanPesan(
+                                    context,
+                                    pilih.$1 == MetodeBayar.tunai
+                                        ? 'Batch dibayar via Tunai Agen · Kode klaim warga dibuat'
+                                        : 'Batch ditandai dibayar via Transfer Rekening',
+                                  );
+                                  if (pilih.$1 == MetodeBayar.tunai &&
+                                      hasil.kodeKlaimWarga.isNotEmpty) {
+                                    await _dialogKodeKlaimWarga(
+                                        context, hasil);
+                                  }
+                                }
+                              } catch (e) {
+                                if (context.mounted) {
+                                  tampilkanPesan(context, '$e', galat: true);
+                                }
+                              }
+                            },
                             icon: const Icon(Icons.payments_outlined, size: 18),
                             label: const Text('Tandai dibayar'),
                           ),
                       ]),
                     ),
-                  _RincianBatch(b.id, master),
+                  _RincianBatch(b, master, ulang),
                 ],
               ),
             ),
@@ -191,18 +220,27 @@ class BayarTab extends StatelessWidget {
 }
 
 class _RincianBatch extends StatelessWidget {
-  final String id;
+  final BatchPembayaran batch;
   final MasterData master;
-  const _RincianBatch(this.id, this.master);
+  final VoidCallback onRefresh;
+  const _RincianBatch(this.batch, this.master, this.onRefresh);
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    return FutureBuilder<List<Transaksi>>(
-      future: s.cloudApi.transaksiBatch(id),
+    final cekTunai = batch.status == StatusBatch.dibayar &&
+        batch.metodeBayar == MetodeBayar.tunai;
+    return FutureBuilder<(List<Transaksi>, List<PenyerahanTunai>)>(
+      future: () async {
+        final txs = await s.cloudApi.transaksiBatch(batch.id);
+        final tunai = cekTunai
+            ? await s.cloudApi.daftarSerahTunai(batchId: batch.id)
+            : const <PenyerahanTunai>[];
+        return (txs, tunai);
+      }(),
       builder: (context, snap) {
         if (!snap.hasData) return const LinearProgressIndicator();
-        final list = snap.data!;
+        final (list, tunaiList) = snap.data!;
         if (list.isEmpty) {
           return const Padding(
             padding: EdgeInsets.all(12),
@@ -211,11 +249,143 @@ class _RincianBatch extends StatelessWidget {
           );
         }
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (tunaiList.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Text(
+                  'Status Penyerahan Tunai ke Warga (Anti-Fraud)',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                ),
+              ),
+              for (final st in tunaiList)
+                _KartuStatusSerahTunai(st: st, onRefresh: onRefresh),
+              const Divider(height: 16),
+            ],
             for (final t in list) _KartuVerifikasiTransaksi(t: t, master: master),
           ],
         );
       },
+    );
+  }
+}
+
+class _KartuStatusSerahTunai extends StatelessWidget {
+  final PenyerahanTunai st;
+  final VoidCallback onRefresh;
+  const _KartuStatusSerahTunai({required this.st, required this.onRefresh});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final (label, warna, ikon) = switch (st.status) {
+      StatusSerahTunai.menungguAgen => (
+          'Menunggu Agen (${st.agenId})',
+          Warna.emas,
+          Icons.hourglass_top_rounded
+        ),
+      StatusSerahTunai.diserahkan => st.terverifikasiKode
+          ? ('Diterima · Terverifikasi Kode Warga', Warna.hijau, Icons.verified_rounded)
+          : ('Diterima Tanpa Kode (Perlu Audit)', Warna.emas, Icons.fact_check_outlined),
+      StatusSerahTunai.sengketa => (
+          'Sengketa / Dilaporkan',
+          Warna.aksen,
+          Icons.report_problem_rounded
+        ),
+    };
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: warna.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: warna.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(ikon, size: 18, color: warna),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${st.namaWarga} · ${rupiah(st.nominal)}',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800, fontSize: 13),
+                ),
+              ),
+              Lencana(label, warna: warna),
+            ],
+          ),
+          if (st.catatan != null && st.catatan!.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(st.catatan!,
+                style: const TextStyle(fontSize: 11.5, color: Warna.redup)),
+          ],
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (st.gps != null)
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.location_on,
+                      size: 14, color: Warna.utama),
+                  label: Text(
+                    'GPS Serah: ${st.gps!.lat.toStringAsFixed(4)}, ${st.gps!.lng.toStringAsFixed(4)}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  onPressed: () => salinTautanGps(context, st.gps!),
+                ),
+              if (st.fotoId != null && st.fotoId!.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: () => tampilkanDialogFotoBukti(
+                    context,
+                    judul: 'Foto Serah Tunai · ${st.namaWarga}',
+                    fotoId: st.fotoId,
+                    gps: st.gps,
+                    keterangan:
+                        'Nominal: ${rupiah(st.nominal)} · Agen ${st.agenId}',
+                  ),
+                  icon: const Icon(Icons.photo_camera_back_outlined, size: 15),
+                  label: const Text('Foto Serah Terima',
+                      style: TextStyle(fontSize: 11.5)),
+                ),
+              if (st.status != StatusSerahTunai.sengketa)
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: Warna.aksen),
+                  onPressed: () async {
+                    final alasan = await _dialogAlasanSengketa(context, st);
+                    if (alasan == null) return;
+                    try {
+                      await s.cloudApi.laporSengketaTunai(
+                        st.id,
+                        alasan,
+                        s.pemilikId ?? 'Keuangan',
+                      );
+                      onRefresh();
+                      if (context.mounted) {
+                        tampilkanPesan(context,
+                            'Status sengketa dicatat ke Audit Trail');
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        tampilkanPesan(context, '$e', galat: true);
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.flag_outlined, size: 15),
+                  label: const Text('Tandai Sengketa',
+                      style: TextStyle(fontSize: 11.5)),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -523,6 +693,218 @@ Future<String?> _dialogAlasanTolak(BuildContext context, String batchId) async {
               Navigator.pop(ctx, alasan);
             },
             child: const Text('Tolak Batch'),
+          ),
+        ],
+      ),
+    ),
+  );
+  ctrl.dispose();
+  return hasil;
+}
+
+Future<(MetodeBayar, String?)?> _dialogPilihMetodeBayar(
+  BuildContext context,
+  BatchPembayaran b,
+) async {
+  var metode = MetodeBayar.tunai;
+  final refCtrl = TextEditingController();
+  String? err;
+  final hasil = await showDialog<(MetodeBayar, String?)>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        title: Text('Pilih Metode Pencairan · ${b.id}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Total dibayarkan: ${rupiah(b.total)} (${b.transaksiIds.length} transaksi)',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<MetodeBayar>(
+                segments: const [
+                  ButtonSegment(
+                    value: MetodeBayar.tunai,
+                    label: Text('Tunai via Agen'),
+                    icon: Icon(Icons.payments_outlined, size: 17),
+                  ),
+                  ButtonSegment(
+                    value: MetodeBayar.rekening,
+                    label: Text('Transfer Rekening'),
+                    icon: Icon(Icons.account_balance_outlined, size: 17),
+                  ),
+                ],
+                selected: {metode},
+                onSelectionChanged: (sel) => setD(() {
+                  metode = sel.first;
+                  err = null;
+                }),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                metode == MetodeBayar.tunai
+                    ? 'Sistem otomatis membuat tugas serah tunai di HP Agen + kode klaim 6-digit unik untuk warga (anti-agen bohong).'
+                    : 'Dana ditransfer langsung ke rekening bank warga. Masukkan nomor rekening / bukti transfer.',
+                style: const TextStyle(fontSize: 12, color: Warna.redup),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: refCtrl,
+                decoration: InputDecoration(
+                  labelText: metode == MetodeBayar.rekening
+                      ? 'No. Rekening / Referensi Transfer (Wajib)'
+                      : 'Catatan Kas Keluar Agen (Opsional)',
+                  hintText: metode == MetodeBayar.rekening
+                      ? 'Mis. BRI 0123-xx / Ref TRF-20261215'
+                      : 'Mis. Diserahkan kas ke AG01',
+                  errorText: err,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final r = refCtrl.text.trim();
+              if (metode == MetodeBayar.rekening && r.length < 3) {
+                setD(() => err = 'Referensi transfer wajib diisi');
+                return;
+              }
+              Navigator.pop(ctx, (metode, r.isEmpty ? null : r));
+            },
+            child: const Text('Konfirmasi Bayar'),
+          ),
+        ],
+      ),
+    ),
+  );
+  refCtrl.dispose();
+  return hasil;
+}
+
+Future<void> _dialogKodeKlaimWarga(
+  BuildContext context,
+  BatchPembayaran b,
+) async {
+  final daftarTeks = [
+    for (final e in b.kodeKlaimWarga.entries)
+      'Warga ${e.key}: Kode Klaim ${e.value}',
+  ].join('\n');
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Kode Klaim Tunai Warga (Anti-Fraud)'),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Kirimkan kode 6-digit berikut langsung ke masing-masing warga (via SMS atau voucher cetak). '
+                'Agen tidak dapat melihat kode ini dan wajib memintanya dari warga saat menyerahkan uang tunai.',
+                style: TextStyle(fontSize: 12.5, color: Warna.redup),
+              ),
+              const SizedBox(height: 12),
+              for (final e in b.kodeKlaimWarga.entries)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Warna.latar,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.black12),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(e.key,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 13)),
+                      ),
+                      SelectableText(
+                        e.value,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 18,
+                          letterSpacing: 2,
+                          color: Warna.utama,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: daftarTeks));
+            if (context.mounted) {
+              tampilkanPesan(context, 'Daftar kode klaim disalin');
+            }
+          },
+          icon: const Icon(Icons.copy_rounded, size: 17),
+          label: const Text('Salin Semua'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Selesai'),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<String?> _dialogAlasanSengketa(
+  BuildContext context,
+  PenyerahanTunai st,
+) async {
+  final ctrl = TextEditingController();
+  String? err;
+  final hasil = await showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        title: Text('Tandai Sengketa · ${st.namaWarga}'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 2,
+          decoration: InputDecoration(
+            labelText: 'Keterangan laporan warga / selisih',
+            hintText: 'Mis. Warga melapor belum menerima uang Rp ${st.nominal}',
+            errorText: err,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Warna.aksen),
+            onPressed: () {
+              final ket = ctrl.text.trim();
+              if (ket.length < 3) {
+                setD(() => err = 'Alasan minimal 3 karakter');
+                return;
+              }
+              Navigator.pop(ctx, ket);
+            },
+            child: const Text('Catat Sengketa'),
           ),
         ],
       ),

@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'api.dart';
 import 'auth.dart';
 import 'ekspor.dart';
@@ -38,6 +40,9 @@ class CloudState {
   /// Riwayat kartu stok gudang (terurut kronologis).
   final List<MutasiStok> mutasiStok;
 
+  /// Tugas serah terima uang tunai ke warga via agen (kunci: id PenyerahanTunai).
+  final Map<String, PenyerahanTunai> serahTunai;
+
   CloudState({
     required this.kampung,
     required this.barang,
@@ -55,6 +60,7 @@ class CloudState {
     Map<String, SesiPerangkat>? sesi,
     Map<String, double>? stok,
     List<MutasiStok>? mutasiStok,
+    Map<String, PenyerahanTunai>? serahTunai,
   })  : warga = warga ?? {},
         transaksi = transaksi ?? {},
         konfirmasi = konfirmasi ?? {},
@@ -64,7 +70,8 @@ class CloudState {
         pinHash = pinHash ?? {},
         sesi = sesi ?? {},
         stok = stok ?? {},
-        mutasiStok = mutasiStok ?? [];
+        mutasiStok = mutasiStok ?? [],
+        serahTunai = serahTunai ?? {};
 
   TarifVersi get tarifAktif => tarif.last;
 
@@ -85,6 +92,7 @@ class CloudState {
         'sesi': sesi.values.map((e) => e.toJson()).toList(),
         'stok': Map<String, double>.of(stok),
         'mutasiStok': mutasiStok.map((e) => e.toJson()).toList(),
+        'serahTunai': serahTunai.values.map((e) => e.toJson()).toList(),
       };
 
   factory CloudState.fromJson(Map<String, Object?> j) {
@@ -129,6 +137,10 @@ class CloudState {
       },
       stok: stokMap,
       mutasiStok: l('mutasiStok').map(MutasiStok.fromJson).toList(),
+      serahTunai: {
+        for (final st in l('serahTunai').map(PenyerahanTunai.fromJson))
+          st.id: st
+      },
     );
   }
 }
@@ -804,6 +816,11 @@ class CloudService implements CloudApi {
       konfirmasi: req.peran == Peran.toko
           ? [for (final t in tx) ?state.konfirmasi[t.id]]
           : const [],
+      serahTunai: req.peran == Peran.agen
+          ? state.serahTunai.values
+              .where((st) => st.agenId == req.pemilikId)
+              .toList()
+          : const [],
       waktuServer: now,
     );
   }
@@ -838,6 +855,13 @@ class CloudService implements CloudApi {
                 'ID amplop tidak cocok dengan ID pembatalan');
           }
           return _prosesPembatalan(p, req);
+        case 'serah_tunai':
+          final k = KonfirmasiSerahTunai.fromJson(c.data);
+          if (k.id != c.id) {
+            return const _HasilProses.tolak(
+                'ID amplop tidak cocok dengan ID serah tunai');
+          }
+          return _prosesSerahTunai(k, req);
       }
       return const _HasilProses.tolak('Tipe catatan tidak dikenal');
     } catch (e) {
@@ -1093,6 +1117,66 @@ class CloudService implements CloudApi {
     return const _HasilProses.terima();
   }
 
+  _HasilProses _prosesSerahTunai(KonfirmasiSerahTunai k, SyncRequest req) {
+    if (req.peran != Peran.agen || k.agenId != req.pemilikId) {
+      return const _HasilProses.tolak(
+          'Serah terima tunai hanya boleh dikirim oleh agen terkait');
+    }
+    final st = state.serahTunai[k.id];
+    if (st == null) {
+      return const _HasilProses.tolak('Data serah tunai tidak ditemukan');
+    }
+    if (st.agenId != req.pemilikId) {
+      return const _HasilProses.tolak('Serah tunai ini bukan tugas agen ini');
+    }
+    if (st.status == StatusSerahTunai.diserahkan) {
+      return const _HasilProses.tolak('Uang tunai sudah diserahkan sebelumnya');
+    }
+    if (k.diserahkanPada.isAfter(clock().add(_toleransiJamMasaDepan))) {
+      return const _HasilProses.tolak(
+          'Waktu serah terima terlalu jauh di masa depan');
+    }
+    final kodeMasuk = k.kodeKonfirmasi.trim();
+    final punyaHp = st.hpWarga != null && st.hpWarga!.trim().isNotEmpty;
+    var terverifikasiKode = false;
+    if (kodeMasuk.isNotEmpty) {
+      if (!st.cekKode(kodeMasuk)) {
+        return const _HasilProses.tolak(
+            'Kode klaim 6-digit warga salah. Pastikan kode dibacakan langsung oleh warga.');
+      }
+      terverifikasiKode = true;
+    } else if (punyaHp) {
+      return const _HasilProses.tolak(
+          'Warga memiliki nomor HP: wajib memasukkan kode klaim 6-digit dari warga.');
+    } else if (sanitasiFotoBase64(k.fotoBase64) == null) {
+      return const _HasilProses.tolak(
+          'Warga tanpa nomor HP wajib melampirkan foto bukti serah terima tunai.');
+    }
+
+    String? fotoTersimpan;
+    final fotoValid = sanitasiFotoBase64(k.fotoBase64);
+    if (fotoValid != null && onSimpanMedia != null) {
+      fotoTersimpan = onSimpanMedia!(st.id, fotoValid);
+    }
+    state.serahTunai[st.id] = st.copyWith(
+      status: StatusSerahTunai.diserahkan,
+      diserahkanPada: k.diserahkanPada,
+      gps: k.gps?.sanitasi(),
+      fotoId: fotoTersimpan,
+      fotoBase64: null,
+      terverifikasiKode: terverifikasiKode,
+      catatan: k.catatan,
+    );
+    _log(
+      req.pemilikId,
+      'SERAH TUNAI',
+      '${st.id}: ${rupiah(st.nominal)} diserahkan ke ${st.namaWarga} '
+          '(${terverifikasiKode ? 'Terverifikasi OTP Warga' : 'Foto/GPS Tanpa HP - Audit'})',
+      req.perangkatId,
+    );
+    return const _HasilProses.terima();
+  }
+
   String _samarkan(String hp) => hp.length <= 4
       ? hp
       : '${'*' * (hp.length - 4)}${hp.substring(hp.length - 4)}';
@@ -1201,23 +1285,118 @@ class CloudService implements CloudApi {
       });
 
   @override
-  Future<BatchPembayaran> bayarBatch(String id, String oleh) =>
+  Future<BatchPembayaran> bayarBatch(
+    String id,
+    String oleh, {
+    MetodeBayar metode = MetodeBayar.tunai,
+    String? referensi,
+  }) =>
       writeLock.jalankan(() async {
         final now = clock();
-        final b = _ganti(id, (b) {
-          if (b.status != StatusBatch.disetujui) {
-            throw const ApiException('Batch harus disetujui sebelum dibayar');
+        final refBersih = referensi?.trim();
+        if (metode == MetodeBayar.rekening &&
+            (refBersih == null || refBersih.length < 3)) {
+          throw const ApiException(
+              'Referensi / nomor rekening transfer wajib diisi');
+        }
+        final existing = state.batch.firstWhere(
+          (x) => x.id == id,
+          orElse: () => throw ApiException('Batch $id tidak ditemukan'),
+        );
+        if (existing.status != StatusBatch.disetujui) {
+          throw const ApiException('Batch harus disetujui sebelum dibayar');
+        }
+
+        final kodeKlaim = <String, String>{};
+        if (metode == MetodeBayar.tunai) {
+          final rng = Random.secure();
+          // Kelompokkan per (agenId, wargaId) agar agen menyerahkan 1 paket tunai utuh per warga.
+          final grup = <String, List<Transaksi>>{};
+          for (final tid in existing.transaksiIds) {
+            final t = state.transaksi[tid];
+            if (t == null) continue;
+            final wid = t.wargaId ?? '-';
+            grup.putIfAbsent('${t.agenId}|$wid', () => []).add(t);
           }
-          return b.copyWith(status: StatusBatch.dibayar, dibayar: now);
-        });
+          for (final e in grup.entries) {
+            final parts = e.key.split('|');
+            final agenId = parts[0];
+            final wargaId = parts[1];
+            final wargaObj = state.warga[wargaId];
+            final txList = e.value;
+            final nominal = txList.fold<int>(0, (s, t) => s + t.total);
+            final stId = 'ST-$id-$wargaId';
+            final kode = (100000 + rng.nextInt(900000)).toString();
+            kodeKlaim[wargaId] = kode;
+            state.serahTunai[stId] = PenyerahanTunai(
+              id: stId,
+              batchId: id,
+              agenId: agenId,
+              wargaId: wargaId,
+              namaWarga: wargaObj?.nama ?? wargaId,
+              hpWarga: wargaObj?.hp,
+              transaksiIds: txList.map((t) => t.id).toList(),
+              nominal: nominal,
+              kodeHash: PenyerahanTunai.hashKode(stId, kode),
+              dibuat: now,
+            );
+          }
+        }
+
+        final b = _ganti(
+          id,
+          (b) => b.copyWith(
+            status: StatusBatch.dibayar,
+            dibayar: now,
+            metodeBayar: metode,
+            referensiBayar: refBersih?.isEmpty == true ? null : refBersih,
+            kodeKlaimWarga: kodeKlaim,
+          ),
+        );
         for (final tid in b.transaksiIds) {
           final t = state.transaksi[tid];
           if (t != null) state.transaksi[tid] = t.copyWith(dibayar: now);
         }
-        _log(oleh, 'BATCH DIBAYAR',
-            '$id: ${b.transaksiIds.length} warga dibayar');
+        _log(
+          oleh,
+          'BATCH DIBAYAR',
+          '$id (${metode.name}${refBersih != null && refBersih.isNotEmpty ? ' · $refBersih' : ''}): '
+              '${b.transaksiIds.length} transaksi',
+        );
         _changed();
         return b;
+      });
+
+  @override
+  Future<List<PenyerahanTunai>> daftarSerahTunai({String? batchId}) async {
+    final filter = batchId?.trim();
+    return state.serahTunai.values
+        .where((st) => filter == null || filter.isEmpty || st.batchId == filter)
+        .toList()
+      ..sort((a, b) => b.dibuat.compareTo(a.dibuat));
+  }
+
+  @override
+  Future<PenyerahanTunai> laporSengketaTunai(
+          String id, String alasan, String oleh) =>
+      writeLock.jalankan(() async {
+        final ket = alasan.trim();
+        if (ket.length < 3) {
+          throw const ApiException('Alasan sengketa minimal 3 karakter');
+        }
+        final st = state.serahTunai[id];
+        if (st == null) {
+          throw ApiException('Data serah tunai $id tidak ditemukan',
+              statusCode: 404);
+        }
+        final baru = st.copyWith(
+          status: StatusSerahTunai.sengketa,
+          catatan: 'SENGKETA ($oleh): $ket',
+        );
+        state.serahTunai[id] = baru;
+        _log(oleh, 'SENGKETA TUNAI', '$id (${st.namaWarga}): $ket');
+        _changed();
+        return baru;
       });
 
   @override

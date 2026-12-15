@@ -4,7 +4,7 @@
 | Atribut | Keterangan |
 | :--- | :--- |
 | **Nama Sistem** | PapuaLogistik Digital |
-| **Versi Rilis** | `v1.3.3` (Aplikasi Android `1.3.3+8` · Server `0.4.0`) |
+| **Versi Rilis** | `v1.4.0` (Aplikasi Android `1.4.0+9` · Server `0.4.0`) |
 | **Konteks Bisnis** | Koperasi Distribusi Hasil Bumi & Kebutuhan Pokok Pegunungan Tengah Papua (2.400 warga) |
 | **Arsitektur Utama** | Hybrid *Offline-First*, *Hub Store-and-Forward*, & Estafet Berkas `.plg` |
 | **Repositori** | https://github.com/MAAAOTWRANK1/papualogistik |
@@ -48,7 +48,7 @@ flowchart LR
 | **39% wilayah koneksi tidak stabil** (*blank spot* & cuaca) | Sistem online biasa lumpuh; agen kembali ke catatan kertas sehingga kebocoran terulang | Arsitektur **Offline-First (tahan 7–30 hari)**, **Hub Kecamatan**, & **Estafet Berkas `.plg`** via Bluetooth/Quick Share | **Kontinuitas bisnis 100%** tanpa bergantung sinyal internet di kampung |
 | **Warga tidak memiliki smartphone memadai & literasi beragam** | Proyek digital gagal adopsi jika warga diwajibkan membeli HP baru | Model ***Assisted Service*** melalui Agen & Toko + **Struk Thermal 58mm** + **Pratinjau SMS Warga** + UI kontras tinggi | ***Zero-CAPEX* bagi warga**; investasi perangkat hanya pada agen & toko menggunakan HP *low-end* (`minSdk 23`) |
 | **Tarif angkut kurang transparan & kekhawatiran kebocoran data harga** | Ketidakpercayaan warga terhadap potongan ongkos & risiko *price discrimination* | **Formula tarif zona terversi** tercetak di struk, **laporan harga agregat (≥ 3 warga)**, & **cek keaslian tanpa buka data pribadi** | **Kepercayaan (*trust*) sebagai keunggulan koperasi** & kepatuhan penuh **UU PDP No. 27/2022** |
-| **Risiko *fraud* internal & uang tunai di lapangan** | Risiko pencatat sekaligus pembayar memanipulasi berat/harga, serta bahaya agen membawa uang tunai besar | **Pemisahan 4 peran kantor (RBAC)** + agen tidak pegang kas bayar + Keuangan verifikasi foto/GPS & punya hak **Tolak Batch** | Menutup celah kolusi & melindungi kas koperasi tanpa menghambat kecepatan layanan |
+| **Risiko *fraud* internal & agen berbohong soal penyerahan tunai** | Agen mengklaim sudah menyerahkan uang ke warga yang tidak punya akun/aplikasi, padahal uang belum diterima | **Pemisahan 4 peran kantor (RBAC)** + pilihan metode bayar (**Transfer Rekening** / **Tunai via Agen**) dengan **Kode Klaim 6-Digit Warga (OTP)** + **Foto Bukti & GPS Serah Terima** | Menutup total celah agen berbohong sekaligus memastikan nominal diterima warga 100% utuh |
 
 ### 1.3 Efisiensi Biaya Kepemilikan (*Total Cost of Ownership / TCO*) & Batasan Ruang Lingkup
 
@@ -96,7 +96,7 @@ flowchart LR
 | **FR-05** | Struk, QR & SMS | Cetak thermal 58mm (ESC/POS), label QR unik, pratinjau SMS warga, & tombol cek keaslian identitas tanpa buka data pribadi. | Transparansi langsung ke warga & membangun kepercayaan anggota. |
 | **FR-06** | Konfirmasi Toko | Toko Kampung memindai QR kiriman & mengonfirmasi mutu penerimaan (sesuai/tidak sesuai + alasan + foto + GPS). | Menekan kiriman bermasalah & mempercepat klaim selisih. |
 | **FR-07** | Sinkron & Estafet | Sinkronisasi *idempotent* anti-duplikat via Wi-Fi/Hotspot, Hub Kecamatan, atau berkas **Estafet `.plg`** ber-HMAC. | Memastikan tidak ada pembayaran ganda maupun data hilang. |
-| **FR-08** | Batch Pembayaran | Keuangan membuat batch harian, memeriksa barang/GPS/foto bukti, lalu **Setujui**, **Tolak (dengan alasan & revisi)**, atau **Bayar**. | Memangkas waktu bayar 14 → ≤ 7 hari dengan kontrol bukti ketat. |
+| **FR-08** | Batch & Serah Tunai | Keuangan memilih metode bayar (**Transfer Rekening** atau **Tunai via Agen**). Untuk **Tunai**, server membuat tugas **Serah Terima Tunai** di HP Agen dengan **kode klaim 6-digit warga** (verifikasi hash offline), wajib foto/GPS, & tombol **Tandai Sengketa**. | Mencegah agen berbohong sudah membayar warga yang tidak memiliki akun aplikasi. |
 | **FR-09** | Pemantauan Kiriman | Logistik memantau ketepatan kirim (filter *Semua / Belum Dipindai / Bermasalah*), foto kirim/terima, & salin Google Maps GPS. | Mengontrol SLA distribusi (≤ 3 hari) & mempercepat penanganan kendala. |
 | **FR-10** | Mutu, Stok & Audit | Petugas Mutu & Logistik mengelola **Kartu Stok Gudang** (saldo real-time, stok masuk/opname, & peringatan stok menipis), *Stock Opname*, & **Audit Trail**. | Mengukur selisih stok fisik vs digital & mencegah kekosongan barang pokok. |
 | **FR-11** | Master Data & Tarif | Manajer mengelola CRUD & status Aktif/Non-aktif Kampung, Barang, Agen, Toko, versi Tarif Zona, serta PIN agen/toko/4 staf kantor. | Fleksibilitas penyesuaian harga komoditas & tata kelola akun cepat. |
@@ -170,6 +170,19 @@ erDiagram
     TRANSAKSI ||--o| KONFIRMASI : "diverifikasi_qr"
     BARANG ||--o{ MUTASI_STOK : "kartu_stok"
     BATCH_BAYAR ||--o{ TRANSAKSI : "membayar"
+    BATCH_BAYAR ||--o{ PENYERAHAN_TUNAI : "pencairan_tunai"
+    PENYERAHAN_TUNAI {
+        string id PK
+        string batchId FK
+        string agenId FK
+        string wargaId FK
+        int nominal
+        string status
+        string kodeHash
+        bool terverifikasiKode
+        string gps
+        string fotoId
+    }
     TARIF_VERSI ||--o{ TRANSAKSI : "mengunci_tarif"
 
     KAMPUNG {
@@ -349,7 +362,8 @@ Seluruh endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`, 
 | `POST/PUT /master/{kampung,barang,agen,toko}` | `manajer` | CRUD & Aktif/Non-aktif Master Data (nonaktif langsung cabut sesi). |
 | `GET /dashboard`, `POST /input` | Kantor / `mutu`, `manajer` | Dashboard Kinerja 30 hari & input *Stock Opname* / biaya bulanan. |
 | `GET /stok`, `/stok/mutasi`, `POST /stok/mutasi`, `/stok/minimum` | Kantor / `logistik`, `mutu`, `manajer` | Saldo stok gudang real-time, kartu stok, mutasi masuk/opname, & batas minimum. |
-| `GET/POST /batch`, `/setujui`, `/tolak`, `/bayar` | `keuangan`, `manajer` | Siklus hidup batch pembayaran harian (termasuk tolak beralasan & revisi). |
+| `GET/POST /batch`, `/setujui`, `/tolak`, `/bayar` | `keuangan`, `manajer` | Siklus hidup batch pembayaran (termasuk pilihan metode `tunai`/`rekening` & tolak beralasan). |
+| `GET /serah-tunai`, `POST /serah-tunai/<id>/sengketa` | `keuangan`, `mutu`, `manajer` | Pantau status penyerahan tunai agen ke warga, lihat foto/GPS, & tandai sengketa. |
 | `GET /kiriman`, `GET /audit` | RBAC Kantor | Daftar kiriman (konfirmasi QR) & **Audit Trail** (*append-only*). |
 | `POST /tarif`, `GET /harga` | `manajer` | Penetapan versi Tarif Zona baru & laporan harga agregat (≥ 3 warga). |
 | `GET /media/<nama>` | Semua Kantor | Unduh foto bukti JPEG/PNG dari `data/media/` (anti *path traversal*). |
@@ -375,10 +389,10 @@ Seluruh endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`, 
 
 | Paket | Analisis Statis | Automated Test | Cakupan Utama |
 | :--- | :--- | :---: | :--- |
-| **`papua_core`** | `dart analyze`: **0 issues** | **26 / 26 Lulus** | Tarif zona, PBKDF2, TTL sesi, `AsyncMutex`, tolak batch & revisi, **Kartu Stok gudang**, sanitasi foto/GPS, Estafet `.plg`, Schnorr NIZKP, Encrypt-then-MAC, Hub, Kinerja, CSV, ESC/POS 58mm. |
-| **`server`** | `dart analyze`: **0 issues** | **12 / 12 Lulus** | Alur HP → Hub → Cloud, RBAC 4 peran (`403` termasuk `/stok/mutasi`), Rate Limit `429` & anti-*eviction*, SQLite WAL & auto-migrasi, QR `/pairing`, `MediaFileStore`, `POST /estafet`, Auto-Backup & Restore SHA-256. |
+| **`papua_core`** | `dart analyze`: **0 issues** | **27 / 27 Lulus** | Tarif zona, PBKDF2, TTL sesi, `AsyncMutex`, tolak batch & revisi, **skema bayar Tunai/Rekening & anti-fraud OTP warga**, **Kartu Stok gudang**, sanitasi foto/GPS, Estafet `.plg`, Schnorr NIZKP, Encrypt-then-MAC, Hub, Kinerja, CSV, ESC/POS 58mm. |
+| **`server`** | `dart analyze`: **0 issues** | **12 / 12 Lulus** | Alur HP → Hub → Cloud, RBAC 4 peran (`403` termasuk `/stok/mutasi` & `/serah-tunai`), Rate Limit `429` & anti-*eviction*, SQLite WAL & auto-migrasi, QR `/pairing`, `MediaFileStore`, `POST /estafet`, Auto-Backup & Restore SHA-256. |
 | **`app`** | `flutter analyze`: **0 error, 0 warning** | **11 / 11 Lulus** | Transaksi offline, konfirmasi toko, peringatan 7 hari, widget Login ID+PIN → Struk & Pratinjau SMS, Auto-Lock, Sembast terenkripsi + auto-migrasi, privasi, QR Pairing, `.plg`, & PDF. |
-| **Total** | **0 error, 0 warning** | **49 / 49 Lulus (100%)** | **Terverifikasi otomatis di GitHub Actions CI** |
+| **Total** | **0 error, 0 warning** | **50 / 50 Lulus (100%)** | **Terverifikasi otomatis di GitHub Actions CI** |
 
 - **Paket Rilis APK `v1.3.1` (`minSdk = 23`):** `23.25 MB` (`armeabi-v7a` 32-bit *low-end*), `26.79 MB` (`arm64-v8a` 64-bit), `29.04 MB` (`x86_64`).
 - **Jalur Deployment:** Mulai **Tahap Pilot** di laptop koperasi (Rp 0 biaya cloud, sekali klik `mulai_server_demo.bat`), lalu naik ke **Tahap Skala Penuh** memakai **VPS Linux + Caddy HTTPS** (server pusat) dipadukan laptop distrik sebagai **Hub Store-and-Forward** tanpa ubah kode.

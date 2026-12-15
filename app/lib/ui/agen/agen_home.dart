@@ -5,6 +5,7 @@ import '../umum/menu_pengaturan.dart';
 import '../umum/sinkron_screen.dart';
 import '../umum/widgets.dart';
 import 'riwayat_screen.dart';
+import 'serah_tunai_screen.dart';
 import 'transaksi_screen.dart';
 import 'warga_screen.dart';
 
@@ -25,6 +26,11 @@ class AgenHome extends StatelessWidget {
     final totalKgHariIni = m == null
         ? 0.0
         : hariIni.fold<double>(0, (sum, t) => sum + hitungTotalKg(t, m));
+    final menungguTunai = s.serahTunai
+        .where((e) => e.status == StatusSerahTunai.menungguAgen)
+        .toList();
+    final totalTunai =
+        menungguTunai.fold<int>(0, (sum, e) => sum + e.nominal);
 
     void buka(Widget w) =>
         Navigator.push(context, MaterialPageRoute<void>(builder: (_) => w));
@@ -114,6 +120,17 @@ class AgenHome extends StatelessWidget {
                       '${hariIni.length} hari ini', () => buka(const RiwayatScreen())),
                 ),
               ]),
+              const SizedBox(height: 12),
+              TombolBesar(
+                ikon: Icons.payments_rounded,
+                label: 'Serah Terima Tunai Warga',
+                keterangan: menungguTunai.isEmpty
+                    ? 'Cek daftar pencairan tunai dari koperasi'
+                    : '${menungguTunai.length} warga menunggu · ${rupiah(totalTunai)}',
+                warna: menungguTunai.isEmpty ? Warna.utama : Warna.emas,
+                lencana: menungguTunai.isEmpty ? null : '${menungguTunai.length}',
+                onTap: () => buka(const SerahTunaiScreen()),
+              ),
             ],
             const Seksi('Sinkronisasi Server Lokal'),
             TombolBesar(

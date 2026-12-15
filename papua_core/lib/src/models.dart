@@ -3,6 +3,8 @@
 
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 /// Batas maksimum ukuran file foto bukti lapangan (220 KB raw JPEG/PNG).
 const batasUkuranFotoByte = 220 * 1024;
 
@@ -661,6 +663,12 @@ class Pembatalan {
 
 enum StatusBatch { menunggu, disetujui, dibayar, ditolak }
 
+/// Jalur pencairan pembayaran dari koperasi ke warga.
+enum MetodeBayar { tunai, rekening }
+
+/// Status penyerahan uang tunai dari Agen ke Warga (untuk pembayaran metode `tunai`).
+enum StatusSerahTunai { menungguAgen, diserahkan, sengketa }
+
 class BatchPembayaran {
   final String id;
   final DateTime tanggal;
@@ -670,6 +678,11 @@ class BatchPembayaran {
   final String? penyetuju;
   final DateTime? dibayar;
   final String? alasanTolak;
+  final MetodeBayar metodeBayar;
+  final String? referensiBayar;
+
+  /// Peta `wargaId -> kodeKlaim 6 digit` (hanya untuk tampilan Keuangan/Manajer saat pencairan tunai).
+  final Map<String, String> kodeKlaimWarga;
 
   const BatchPembayaran({
     required this.id,
@@ -680,6 +693,9 @@ class BatchPembayaran {
     this.penyetuju,
     this.dibayar,
     this.alasanTolak,
+    this.metodeBayar = MetodeBayar.tunai,
+    this.referensiBayar,
+    this.kodeKlaimWarga = const {},
   });
 
   BatchPembayaran copyWith({
@@ -687,6 +703,9 @@ class BatchPembayaran {
     String? penyetuju,
     DateTime? dibayar,
     String? alasanTolak,
+    MetodeBayar? metodeBayar,
+    String? referensiBayar,
+    Map<String, String>? kodeKlaimWarga,
   }) =>
       BatchPembayaran(
         id: id,
@@ -697,6 +716,9 @@ class BatchPembayaran {
         penyetuju: penyetuju ?? this.penyetuju,
         dibayar: dibayar ?? this.dibayar,
         alasanTolak: alasanTolak ?? this.alasanTolak,
+        metodeBayar: metodeBayar ?? this.metodeBayar,
+        referensiBayar: referensiBayar ?? this.referensiBayar,
+        kodeKlaimWarga: kodeKlaimWarga ?? this.kodeKlaimWarga,
       );
 
   Map<String, Object?> toJson() => {
@@ -708,20 +730,215 @@ class BatchPembayaran {
         'penyetuju': penyetuju,
         'dibayar': dibayar?.toIso8601String(),
         if (alasanTolak != null) 'alasanTolak': alasanTolak,
+        'metodeBayar': metodeBayar.name,
+        if (referensiBayar != null) 'referensiBayar': referensiBayar,
+        if (kodeKlaimWarga.isNotEmpty) 'kodeKlaimWarga': kodeKlaimWarga,
       };
-  factory BatchPembayaran.fromJson(Map<String, Object?> j) => BatchPembayaran(
-        id: _reqStr(j, 'id'),
-        tanggal: _dt(j, 'tanggal'),
-        transaksiIds: _reqList(j, 'transaksiIds').map((e) {
-          if (e is String) return e;
-          throw const FormatException('Item transaksiIds harus string');
-        }).toList(),
-        total: _reqInt(j, 'total'),
-        status: _enum(StatusBatch.values, j['status'], 'status'),
-        penyetuju: _optStr(j, 'penyetuju'),
-        dibayar: _dtn(j, 'dibayar'),
-        alasanTolak: _optStr(j, 'alasanTolak'),
+  factory BatchPembayaran.fromJson(Map<String, Object?> j) {
+    final rawKode = j['kodeKlaimWarga'];
+    final kodeMap = <String, String>{};
+    if (rawKode is Map) {
+      for (final e in rawKode.entries) {
+        if (e.value is String) kodeMap['${e.key}'] = e.value as String;
+      }
+    }
+    return BatchPembayaran(
+      id: _reqStr(j, 'id'),
+      tanggal: _dt(j, 'tanggal'),
+      transaksiIds: _reqList(j, 'transaksiIds').map((e) {
+        if (e is String) return e;
+        throw const FormatException('Item transaksiIds harus string');
+      }).toList(),
+      total: _reqInt(j, 'total'),
+      status: _enum(StatusBatch.values, j['status'], 'status'),
+      penyetuju: _optStr(j, 'penyetuju'),
+      dibayar: _dtn(j, 'dibayar'),
+      alasanTolak: _optStr(j, 'alasanTolak'),
+      metodeBayar: j['metodeBayar'] == null
+          ? MetodeBayar.tunai
+          : _enum(MetodeBayar.values, j['metodeBayar'], 'metodeBayar'),
+      referensiBayar: _optStr(j, 'referensiBayar'),
+      kodeKlaimWarga: kodeMap,
+    );
+  }
+}
+
+/// Tugas serah terima uang tunai dari Agen kepada Warga (untuk batch metode `tunai`).
+/// Dilengkapi verifikasi hash kode klaim 6-digit warga (offline-safe) + foto + GPS.
+class PenyerahanTunai {
+  final String id;
+  final String batchId;
+  final String agenId;
+  final String wargaId;
+  final String namaWarga;
+  final String? hpWarga;
+  final List<String> transaksiIds;
+  final int nominal;
+  final StatusSerahTunai status;
+
+  /// SHA-256 dari `plg-tunai:<id>:<kode6Digit>`: Agen tidak bisa melihat kode asli,
+  /// tetapi dapat memverifikasi kode yang dibacakan warga secara 100% offline.
+  final String kodeHash;
+  final DateTime dibuat;
+  final DateTime? diserahkanPada;
+  final KoordinatGps? gps;
+  final String? fotoId;
+  final String? fotoBase64;
+  final bool terverifikasiKode;
+  final String? catatan;
+
+  const PenyerahanTunai({
+    required this.id,
+    required this.batchId,
+    required this.agenId,
+    required this.wargaId,
+    required this.namaWarga,
+    this.hpWarga,
+    required this.transaksiIds,
+    required this.nominal,
+    this.status = StatusSerahTunai.menungguAgen,
+    required this.kodeHash,
+    required this.dibuat,
+    this.diserahkanPada,
+    this.gps,
+    this.fotoId,
+    this.fotoBase64,
+    this.terverifikasiKode = false,
+    this.catatan,
+  });
+
+  static String hashKode(String id, String kode) =>
+      sha256.convert(utf8.encode('plg-tunai:$id:${kode.trim()}')).toString();
+
+  bool cekKode(String kode) =>
+      kode.trim().isNotEmpty && hashKode(id, kode) == kodeHash;
+
+  PenyerahanTunai copyWith({
+    StatusSerahTunai? status,
+    DateTime? diserahkanPada,
+    KoordinatGps? gps,
+    String? fotoId,
+    String? fotoBase64,
+    bool? terverifikasiKode,
+    String? catatan,
+  }) =>
+      PenyerahanTunai(
+        id: id,
+        batchId: batchId,
+        agenId: agenId,
+        wargaId: wargaId,
+        namaWarga: namaWarga,
+        hpWarga: hpWarga,
+        transaksiIds: transaksiIds,
+        nominal: nominal,
+        status: status ?? this.status,
+        kodeHash: kodeHash,
+        dibuat: dibuat,
+        diserahkanPada: diserahkanPada ?? this.diserahkanPada,
+        gps: gps ?? this.gps,
+        fotoId: fotoId ?? this.fotoId,
+        fotoBase64: fotoBase64 ?? this.fotoBase64,
+        terverifikasiKode: terverifikasiKode ?? this.terverifikasiKode,
+        catatan: catatan ?? this.catatan,
       );
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'batchId': batchId,
+        'agenId': agenId,
+        'wargaId': wargaId,
+        'namaWarga': namaWarga,
+        if (hpWarga != null) 'hpWarga': hpWarga,
+        'transaksiIds': transaksiIds,
+        'nominal': nominal,
+        'status': status.name,
+        'kodeHash': kodeHash,
+        'dibuat': dibuat.toIso8601String(),
+        if (diserahkanPada != null)
+          'diserahkanPada': diserahkanPada!.toIso8601String(),
+        if (gps != null) 'gps': gps!.toJson(),
+        if (fotoId != null) 'fotoId': fotoId,
+        if (fotoBase64 != null) 'fotoBase64': fotoBase64,
+        'terverifikasiKode': terverifikasiKode,
+        if (catatan != null) 'catatan': catatan,
+      };
+
+  factory PenyerahanTunai.fromJson(Map<String, Object?> j) {
+    KoordinatGps? gps;
+    if (j['gps'] is Map) {
+      try {
+        gps = KoordinatGps.fromJson((j['gps'] as Map).cast<String, Object?>());
+      } catch (_) {}
+    }
+    return PenyerahanTunai(
+      id: _reqStr(j, 'id'),
+      batchId: _reqStr(j, 'batchId'),
+      agenId: _reqStr(j, 'agenId'),
+      wargaId: _reqStr(j, 'wargaId'),
+      namaWarga: _reqStr(j, 'namaWarga'),
+      hpWarga: _optStr(j, 'hpWarga'),
+      transaksiIds: _reqList(j, 'transaksiIds').map((e) => '$e').toList(),
+      nominal: _reqInt(j, 'nominal'),
+      status: _enum(StatusSerahTunai.values, j['status'], 'status'),
+      kodeHash: _reqStr(j, 'kodeHash'),
+      dibuat: _dt(j, 'dibuat'),
+      diserahkanPada: _dtn(j, 'diserahkanPada'),
+      gps: gps,
+      fotoId: _optStr(j, 'fotoId'),
+      fotoBase64: _optStr(j, 'fotoBase64'),
+      terverifikasiKode: j['terverifikasiKode'] == true,
+      catatan: _optStr(j, 'catatan'),
+    );
+  }
+}
+
+/// Payload sinkronisasi agen saat menyerahkan uang tunai kepada warga.
+class KonfirmasiSerahTunai {
+  final String id;
+  final String agenId;
+  final DateTime diserahkanPada;
+  final String kodeKonfirmasi;
+  final KoordinatGps? gps;
+  final String? fotoBase64;
+  final String? catatan;
+
+  const KonfirmasiSerahTunai({
+    required this.id,
+    required this.agenId,
+    required this.diserahkanPada,
+    required this.kodeKonfirmasi,
+    this.gps,
+    this.fotoBase64,
+    this.catatan,
+  });
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'agenId': agenId,
+        'diserahkanPada': diserahkanPada.toIso8601String(),
+        'kodeKonfirmasi': kodeKonfirmasi,
+        if (gps != null) 'gps': gps!.toJson(),
+        if (fotoBase64 != null) 'fotoBase64': fotoBase64,
+        if (catatan != null) 'catatan': catatan,
+      };
+
+  factory KonfirmasiSerahTunai.fromJson(Map<String, Object?> j) {
+    KoordinatGps? gps;
+    if (j['gps'] is Map) {
+      try {
+        gps = KoordinatGps.fromJson((j['gps'] as Map).cast<String, Object?>());
+      } catch (_) {}
+    }
+    return KonfirmasiSerahTunai(
+      id: _reqStr(j, 'id'),
+      agenId: _reqStr(j, 'agenId'),
+      diserahkanPada: _dt(j, 'diserahkanPada'),
+      kodeKonfirmasi: _optStr(j, 'kodeKonfirmasi') ?? '',
+      gps: gps,
+      fotoBase64: _optStr(j, 'fotoBase64'),
+      catatan: _optStr(j, 'catatan'),
+    );
+  }
 }
 
 /// Log audit: hanya bisa ditambah.

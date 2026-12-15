@@ -47,6 +47,7 @@ class _AuditTabState extends State<AuditTab> {
                 switch (l.aksi) {
                   'TOLAK' ||
                   'BATCH DITOLAK' ||
+                  'SENGKETA TUNAI' ||
                   'LOGIN GAGAL' ||
                   'NONAKTIFKAN AGEN' ||
                   'NONAKTIFKAN TOKO' ||
